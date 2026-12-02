@@ -5,6 +5,7 @@ extends Camera3D
 @export var max_shake_rot_deg: Vector3 = Vector3(2.4, 2.0, 2.8)
 @export var trauma_decay: float = 2.8
 @export var mouse_parallax_deg: float = 1.6
+var shake_enabled: bool = true
 
 var _base_pos: Vector3
 var _base_rot: Vector3
@@ -96,7 +97,7 @@ func _apply_camera_transform(_delta: float) -> void:
 		parallax_x = -ny * deg_to_rad(mouse_parallax_deg * 0.65 * pscale)
 
 	# Crunchy squared-trauma shake using layered high-frequency waves
-	var shake := _trauma * _trauma
+	var shake := (_trauma * _trauma) if shake_enabled else 0.0
 	var sx := (sin(_time * 67.0) + cos(_time * 113.0)) * 0.5 * shake
 	var sy := (cos(_time * 79.0) + sin(_time * 131.0)) * 0.5 * shake
 	var sz := (sin(_time * 53.0) + cos(_time * 97.0)) * 0.5 * shake

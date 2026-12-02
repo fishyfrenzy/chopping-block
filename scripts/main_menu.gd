@@ -2,9 +2,8 @@ class_name MainMenu
 extends CanvasLayer
 
 signal selection_changed(index: int)
-signal new_run_requested
-signal continue_requested
-signal exit_requested
+signal option_confirmed(item_id: String, index: int)
+signal modal_closed
 
 const GRUNGE_SHADER := preload("res://shaders/menu_grunge_overlay.gdshader")
 const FINGER_ICON_TEX := preload("res://assets/ui/menu_finger_icon.png")
@@ -13,7 +12,7 @@ const MENU_ITEMS: Array[Dictionary] = [
 	{"id": "new_run", "label": "New Run", "size": 30},
 	{"id": "continue", "label": "Continue", "size": 30},
 	{"id": "tutorial", "label": "Tutorial", "size": 25},
-	{"id": "credits", "label": "Credits", "size": 25},
+	{"id": "settings", "label": "Settings", "size": 25},
 	{"id": "exit", "label": "Exit Game", "size": 25},
 ]
 
@@ -23,7 +22,12 @@ const ROW_SPACING: float = 8.0
 var _selected_idx: int = 0
 var _has_save: bool = false
 var _active: bool = false
+var _input_locked: bool = false
 var _modal_open: String = ""
+
+var _audio: AudioManager = null
+var _subviewport_container: SubViewportContainer = null
+var _camera_rig: CameraRig = null
 
 var _root: Control
 var _backdrop: ColorRect
@@ -39,7 +43,19 @@ var _modal_dim: ColorRect
 var _modal_panel: PanelContainer
 var _modal_title: Label
 var _modal_body: RichTextLabel
+var _settings_box: VBoxContainer
 var _modal_back_btn: Button
+
+# Settings controls
+var _fullscreen_check: CheckBox
+var _mute_check: CheckBox
+var _shake_check: CheckBox
+var _ambience_slider: HSlider
+var _ambience_val_lbl: Label
+var _sfx_slider: HSlider
+var _sfx_val_lbl: Label
+var _pix_slider: HSlider
+var _pix_val_lbl: Label
 
 var _bar_tween: Tween = null
 var _icon_tween: Tween = null
@@ -52,9 +68,17 @@ func _ready() -> void:
 	visible = false
 
 
+func setup(audio_mgr: AudioManager, sv_container: SubViewportContainer, cam: CameraRig) -> void:
+	_audio = audio_mgr
+	_subviewport_container = sv_container
+	_camera_rig = cam
+	_sync_settings_ui()
+
+
 func show_menu(has_saved_run: bool, initial_index: int = 0) -> void:
 	_has_save = has_saved_run
 	_active = true
+	_input_locked = false
 	_modal_open = ""
 	_modal_dim.visible = false
 	visible = true
@@ -62,7 +86,6 @@ func show_menu(has_saved_run: bool, initial_index: int = 0) -> void:
 
 	_selected_idx = clampi(initial_index, 0, MENU_ITEMS.size() - 1)
 	_apply_selection_visuals(true)
-	# Fade menu UI in crisply
 	_root.modulate.a = 0.0
 	var tw := create_tween()
 	tw.tween_property(_root, "modulate:a", 1.0, 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -71,6 +94,7 @@ func show_menu(has_saved_run: bool, initial_index: int = 0) -> void:
 
 func hide_menu() -> void:
 	_active = false
+	_input_locked = false
 	_modal_open = ""
 	_modal_dim.visible = false
 	var tw := create_tween()
@@ -81,12 +105,49 @@ func hide_menu() -> void:
 	)
 
 
+func set_input_locked(locked: bool) -> void:
+	_input_locked = locked
+
+
 func is_menu_active() -> bool:
 	return _active
 
 
+func is_modal_open() -> bool:
+	return _modal_open != ""
+
+
+func is_input_locked() -> bool:
+	return _input_locked
+
+
 func get_selected_index() -> int:
 	return _selected_idx
+
+
+func select_from_hand_hover(idx: int) -> void:
+	if not _active or _input_locked or _modal_open != "":
+		return
+	_select_index(idx)
+
+
+func activate_from_hand_click(idx: int) -> void:
+	if not _active or _input_locked or _modal_open != "":
+		return
+	if idx >= 0 and idx < MENU_ITEMS.size() and idx != _selected_idx:
+		_selected_idx = idx
+		_apply_selection_visuals(false)
+		selection_changed.emit(_selected_idx)
+	_activate_selected()
+
+
+func open_tutorial() -> void:
+	_open_modal("tutorial")
+
+
+func open_settings() -> void:
+	_sync_settings_ui()
+	_open_modal("settings")
 
 
 func show_toast(msg: String) -> void:
@@ -99,6 +160,16 @@ func show_toast(msg: String) -> void:
 	_toast_tween.tween_property(_status_toast, "modulate:a", 0.0, 0.35)
 
 
+func shake_selector_bar() -> void:
+	var orig_x := -14.0
+	_selector_bar.position.x = orig_x
+	var tw := create_tween()
+	tw.tween_property(_selector_bar, "position:x", orig_x - 8.0, 0.04)
+	tw.tween_property(_selector_bar, "position:x", orig_x + 7.0, 0.05)
+	tw.tween_property(_selector_bar, "position:x", orig_x - 4.0, 0.04)
+	tw.tween_property(_selector_bar, "position:x", orig_x, 0.04)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not _active:
 		return
@@ -109,9 +180,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if _modal_open != "":
-		if k.keycode == KEY_ESCAPE or k.keycode == KEY_SPACE or k.keycode == KEY_ENTER or k.keycode == KEY_BACKSPACE:
+		if k.keycode == KEY_ESCAPE or k.keycode == KEY_BACKSPACE or (_modal_open == "tutorial" and (k.keycode == KEY_SPACE or k.keycode == KEY_ENTER)):
 			_close_modal()
 			get_viewport().set_input_as_handled()
+		return
+
+	if _input_locked:
 		return
 
 	if k.keycode == KEY_W or k.keycode == KEY_UP:
@@ -135,7 +209,7 @@ func _move_selection(dir: int) -> void:
 
 
 func _select_index(idx: int) -> void:
-	if not _active or _modal_open != "":
+	if not _active or _input_locked or _modal_open != "":
 		return
 	if idx == _selected_idx or idx < 0 or idx >= MENU_ITEMS.size():
 		return
@@ -145,33 +219,14 @@ func _select_index(idx: int) -> void:
 
 
 func _activate_selected() -> void:
-	if not _active or _modal_open != "":
+	if not _active or _input_locked or _modal_open != "":
 		return
-	var item_id: String = MENU_ITEMS[_selected_idx]["id"]
-	match item_id:
-		"new_run":
-			new_run_requested.emit()
-		"continue":
-			if _has_save:
-				continue_requested.emit()
-			else:
-				show_toast("NO SAVED RUN — START A NEW RUN FIRST")
-				_shake_selector_bar()
-		"tutorial":
-			_open_modal("tutorial")
-		"credits":
-			_open_modal("credits")
-		"exit":
-			exit_requested.emit()
-
-
-func _shake_selector_bar() -> void:
-	var orig_x := _selector_bar.position.x
-	var tw := create_tween()
-	tw.tween_property(_selector_bar, "position:x", orig_x - 8.0, 0.04)
-	tw.tween_property(_selector_bar, "position:x", orig_x + 7.0, 0.05)
-	tw.tween_property(_selector_bar, "position:x", orig_x - 4.0, 0.04)
-	tw.tween_property(_selector_bar, "position:x", orig_x, 0.04)
+	var item_id: String = str(MENU_ITEMS[_selected_idx]["id"])
+	if item_id == "continue" and not _has_save:
+		show_toast("NO SAVED RUN — START A NEW RUN FIRST")
+		shake_selector_bar()
+		return
+	option_confirmed.emit(item_id, _selected_idx)
 
 
 func _apply_selection_visuals(instant: bool) -> void:
@@ -226,6 +281,8 @@ func _open_modal(which: String) -> void:
 	_modal_open = which
 	if which == "tutorial":
 		_modal_title.text = "HOW TO PLAY"
+		_modal_body.visible = true
+		_settings_box.visible = false
 		_modal_body.text = (
 			"[b][color=#f2c97d]1. PAY THE ANTE (SELF-CHOP)[/color][/b]\n"
 			+ "Before each round begins, lay your Left Hand on the block and choose which of [b]your own fingers[/b] to sever as the ante.\n\n"
@@ -238,25 +295,35 @@ func _open_modal(which: String) -> void:
 			+ "• Menu / Pause: [b][ESC][/b]   •   Mute: [b][M][/b]   •   Dev Menu: [b][F1 / ~][/b]"
 		)
 	else:
-		_modal_title.text = "CREDITS"
-		_modal_body.text = (
-			"[b][color=#f2c97d]CHOPPING BLOCK[/color][/b]\n"
-			+ "PSX / PS2 Grungy Tabletop Roguelike Prototype\n\n"
-			+ "[b][color=#d9a679]DESIGN, ART DIRECTION & PLAYTESTING[/color][/b]\n"
-			+ "fishyfrenzy\n\n"
-			+ "[b][color=#d9a679]ENGINE & TOOLCHAIN[/color][/b]\n"
-			+ "Built in Godot 4.3 (GL Compatibility Renderer)\n"
-			+ "Procedural Low-Poly PS2 Models, Custom PSX Shaders & Pixel UI\n\n"
-			+ "[b][color=#d9a679]AUDIO[/color][/b]\n"
-			+ "Custom horror ambience, fleshy impacts, and wet break Foley.\n\n"
-			+ "[color=#a68f7a]Keep your fingers close. Don't let the house collect.[/color]"
-		)
+		_modal_title.text = "SETTINGS"
+		_modal_body.visible = false
+		_settings_box.visible = true
 	_modal_dim.visible = true
 
 
 func _close_modal() -> void:
 	_modal_open = ""
 	_modal_dim.visible = false
+	modal_closed.emit()
+
+
+func _sync_settings_ui() -> void:
+	if _fullscreen_check == null:
+		return
+	var mode := DisplayServer.window_get_mode()
+	_fullscreen_check.set_pressed_no_signal(mode == DisplayServer.WINDOW_MODE_FULLSCREEN or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
+	if _audio != null:
+		_mute_check.set_pressed_no_signal(AudioServer.is_bus_mute(0))
+		_ambience_slider.set_value_no_signal(_audio.ambience_volume_db)
+		_ambience_val_lbl.text = "%.1f dB" % _audio.ambience_volume_db
+		_sfx_slider.set_value_no_signal(_audio.sfx_trim_db)
+		_sfx_val_lbl.text = "%.1f dB" % _audio.sfx_trim_db
+	if _subviewport_container != null:
+		var sh := _subviewport_container.stretch_shrink
+		_pix_slider.set_value_no_signal(float(sh))
+		_pix_val_lbl.text = "%d" % sh
+	if _camera_rig != null:
+		_shake_check.set_pressed_no_signal(_camera_rig.shake_enabled)
 
 
 func _build_ui() -> void:
@@ -324,7 +391,7 @@ func _build_ui() -> void:
 	subtitle.add_theme_color_override("font_color", Color(0.82, 0.72, 0.58, 0.92))
 	title_box.add_child(subtitle)
 
-	# 3) Middle-left slightly tilted menu list (echoing Odyssey's tilted white bar + icon!)
+	# 3) Middle-left slightly tilted menu list
 	_menu_group = Control.new()
 	_menu_group.position = Vector2(64, 248)
 	_menu_group.size = Vector2(460, 340)
@@ -354,7 +421,7 @@ func _build_ui() -> void:
 	_selector_bar.add_theme_stylebox_override("panel", bar_style)
 	_menu_group.add_child(_selector_bar)
 
-	# Pixelized severed finger icon inside the left side of the highlight bar!
+	# Pixelized severed finger icon inside the left side of the highlight bar
 	_finger_icon = TextureRect.new()
 	_finger_icon.texture = FINGER_ICON_TEX
 	_finger_icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
@@ -390,7 +457,7 @@ func _build_ui() -> void:
 		_item_buttons.append(btn)
 
 		var lbl := Label.new()
-		lbl.text = item["label"]
+		lbl.text = str(item["label"])
 		lbl.position = Vector2(72, y + 6)
 		lbl.size = Vector2(340, ROW_HEIGHT - 12)
 		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -401,7 +468,7 @@ func _build_ui() -> void:
 		_menu_group.add_child(lbl)
 		_item_labels.append(lbl)
 
-		if item["id"] == "continue":
+		if str(item["id"]) == "continue":
 			_continue_tag = Label.new()
 			_continue_tag.text = "[NO SAVE]"
 			_continue_tag.position = Vector2(236, y + 15)
@@ -418,7 +485,7 @@ func _build_ui() -> void:
 	_status_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_status_toast)
 
-	# 4) Bottom grungy tarnished-brass control strip (echoing the clean bottom bar of reference)
+	# 4) Bottom grungy tarnished-brass control strip
 	var bottom_bar := Panel.new()
 	bottom_bar.anchor_left = 0.0
 	bottom_bar.anchor_right = 1.0
@@ -435,7 +502,7 @@ func _build_ui() -> void:
 	_root.add_child(bottom_bar)
 
 	var left_hint := Label.new()
-	left_hint.text = "CHOPPING BLOCK  •  v0.8.0"
+	left_hint.text = "CHOPPING BLOCK  •  v0.8.1"
 	left_hint.anchor_top = 0.0
 	left_hint.anchor_bottom = 1.0
 	left_hint.offset_left = 26
@@ -459,7 +526,7 @@ func _build_ui() -> void:
 	right_hint.add_theme_color_override("font_color", Color(0.92, 0.85, 0.72, 0.95))
 	bottom_bar.add_child(right_hint)
 
-	# 5) Tutorial & Credits Modal Overlay
+	# 5) Tutorial & Settings Modal Overlay
 	_modal_dim = ColorRect.new()
 	_modal_dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_modal_dim.color = Color(0.02, 0.01, 0.01, 0.82)
@@ -506,8 +573,74 @@ func _build_ui() -> void:
 	_modal_body.add_theme_color_override("default_color", Color(0.90, 0.85, 0.78))
 	m_vbox.add_child(_modal_body)
 
+	# Settings Controls Box
+	_settings_box = VBoxContainer.new()
+	_settings_box.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_settings_box.add_theme_constant_override("separation", 14)
+	_settings_box.visible = false
+	m_vbox.add_child(_settings_box)
+
+	_fullscreen_check = CheckBox.new()
+	_fullscreen_check.text = "  Fullscreen Display"
+	_fullscreen_check.add_theme_font_size_override("font_size", 17)
+	_fullscreen_check.add_theme_color_override("font_color", Color(0.93, 0.88, 0.78))
+	_fullscreen_check.toggled.connect(func(on: bool):
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if on else DisplayServer.WINDOW_MODE_WINDOWED)
+	)
+	_settings_box.add_child(_fullscreen_check)
+
+	_mute_check = CheckBox.new()
+	_mute_check.text = "  Mute All Audio"
+	_mute_check.add_theme_font_size_override("font_size", 17)
+	_mute_check.add_theme_color_override("font_color", Color(0.93, 0.88, 0.78))
+	_mute_check.toggled.connect(func(on: bool):
+		AudioServer.set_bus_mute(0, on)
+	)
+	_settings_box.add_child(_mute_check)
+
+	_shake_check = CheckBox.new()
+	_shake_check.text = "  Camera Impact Shake"
+	_shake_check.add_theme_font_size_override("font_size", 17)
+	_shake_check.add_theme_color_override("font_color", Color(0.93, 0.88, 0.78))
+	_shake_check.toggled.connect(func(on: bool):
+		if _camera_rig != null:
+			_camera_rig.shake_enabled = on
+	)
+	_settings_box.add_child(_shake_check)
+
+	# Ambience Volume Slider
+	var amb_pair := _add_settings_slider(_settings_box, "Ambience Volume", -26.0, 0.0, 0.5, -10.0)
+	_ambience_slider = amb_pair["slider"]
+	_ambience_val_lbl = amb_pair["label"]
+	_ambience_slider.value_changed.connect(func(v: float):
+		_ambience_val_lbl.text = "%.1f dB" % v
+		if _audio != null:
+			_audio.set_ambience_volume_db(v)
+	)
+
+	# SFX Volume Slider
+	var sfx_pair := _add_settings_slider(_settings_box, "SFX Volume Trim", -18.0, 6.0, 0.5, -4.5)
+	_sfx_slider = sfx_pair["slider"]
+	_sfx_val_lbl = sfx_pair["label"]
+	_sfx_slider.value_changed.connect(func(v: float):
+		_sfx_val_lbl.text = "%.1f dB" % v
+		if _audio != null:
+			_audio.sfx_trim_db = v
+	)
+
+	# Pixelation Slider
+	var pix_pair := _add_settings_slider(_settings_box, "PSX Pixelation (1=Sharp, 4=Chunky)", 1.0, 4.0, 1.0, 3.0)
+	_pix_slider = pix_pair["slider"]
+	_pix_val_lbl = pix_pair["label"]
+	_pix_slider.value_changed.connect(func(v: float):
+		var iv := int(round(v))
+		_pix_val_lbl.text = "%d" % iv
+		if _subviewport_container != null:
+			_subviewport_container.stretch_shrink = iv
+	)
+
 	_modal_back_btn = Button.new()
-	_modal_back_btn.text = "[ESC / SPACE] BACK TO MENU"
+	_modal_back_btn.text = "[ESC] BACK TO MENU"
 	_modal_back_btn.custom_minimum_size = Vector2(260, 42)
 	_modal_back_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	var b_norm := StyleBoxFlat.new()
@@ -525,3 +658,34 @@ func _build_ui() -> void:
 	_modal_back_btn.add_theme_stylebox_override("focus", b_hov)
 	_modal_back_btn.pressed.connect(_close_modal)
 	m_vbox.add_child(_modal_back_btn)
+
+
+func _add_settings_slider(parent: VBoxContainer, title: String, min_v: float, max_v: float, step_v: float, init_v: float) -> Dictionary:
+	var row := VBoxContainer.new()
+	row.add_theme_constant_override("separation", 4)
+	parent.add_child(row)
+
+	var top := HBoxContainer.new()
+	row.add_child(top)
+
+	var lbl := Label.new()
+	lbl.text = title
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lbl.add_theme_font_size_override("font_size", 16)
+	lbl.add_theme_color_override("font_color", Color(0.88, 0.78, 0.62))
+	top.add_child(lbl)
+
+	var val_lbl := Label.new()
+	val_lbl.text = "%.1f" % init_v
+	val_lbl.add_theme_font_size_override("font_size", 16)
+	val_lbl.add_theme_color_override("font_color", Color(0.96, 0.90, 0.78))
+	top.add_child(val_lbl)
+
+	var sl := HSlider.new()
+	sl.min_value = min_v
+	sl.max_value = max_v
+	sl.step = step_v
+	sl.value = init_v
+	row.add_child(sl)
+
+	return {"slider": sl, "label": val_lbl}

@@ -88,12 +88,57 @@ func play_chop_windup_and_slam(world_point: Vector3, from_enemy_side: bool = fal
 	_target_rot = slam_rot
 
 
+func play_menu_chop_slam(world_point: Vector3) -> void:
+	_chopping = true
+	_hovering = false
+	_last_world_point = world_point
+	_last_from_enemy = false
+
+	var yaw := deg_to_rad(player_chop_yaw_deg)
+	var blade_offset := Vector3(sin(yaw), 0.0, cos(yaw)) * 0.145
+	var base_target := world_point + Vector3(0.0, 0.068, 0.0) + blade_offset
+
+	# Swoop in cleanly from upper-right below the top-down lens, angled slightly so the steel blade shines
+	var start_pos := base_target + Vector3(0.16, 0.21, -0.02)
+	var start_rot := Vector3(deg_to_rad(26.0), yaw, deg_to_rad(-14.0))
+	global_position = start_pos
+	global_rotation = start_rot
+
+	# 1. Quick poised hover directly above the chosen menu finger
+	var poised_pos := base_target + Vector3(0.01, 0.145, 0.0)
+	var poised_rot := Vector3(deg_to_rad(18.0), yaw, deg_to_rad(-12.0))
+	var tw := create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(self, "global_position", poised_pos, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.tween_property(self, "global_rotation", poised_rot, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	await tw.finished
+
+	# 2. Brutal downward chop slam straight across the finger!
+	var slam_pos := base_target + Vector3(0.0, 0.002, 0.0)
+	var slam_rot := Vector3(deg_to_rad(-6.0), yaw, deg_to_rad(-10.0))
+	var tw2 := create_tween()
+	tw2.set_parallel(true)
+	tw2.tween_property(self, "global_position", slam_pos, 0.065).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_IN)
+	tw2.tween_property(self, "global_rotation", slam_rot, 0.065).set_trans(Tween.TRANS_EXPO).set_ease(Tween.EASE_IN)
+	await tw2.finished
+
+	PSXMaterialHelper.set_flash(_materials, Color(1.0, 0.32, 0.22), 0.62)
+	_target_pos = slam_pos
+	_target_rot = slam_rot
+
+
 func lift_after_chop() -> void:
 	PSXMaterialHelper.set_flash(_materials, Color.WHITE, 0.0)
 	_chopping = false
 	_hovering = false
 	_target_pos = _rest_pos
 	_target_rot = _rest_rot
+
+
+func snap_to_rest() -> void:
+	lift_after_chop()
+	global_position = _rest_pos
+	global_rotation = _rest_rot
 
 
 func _process(delta: float) -> void:

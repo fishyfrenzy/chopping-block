@@ -106,6 +106,9 @@ var _active_cursor_mode: int = -1
 var _cursor_finger_tex: Texture2D = null
 var _cursor_cleaver_tex: Texture2D = null
 var _blood_splatter_holder: Node3D = null
+var _menu_mouse_in_hand_circle: bool = false
+var _menu_chopping: bool = false
+var _menu_cached_left_severed: Array[String] = []
 
 
 func _ready() -> void:
@@ -134,10 +137,10 @@ func _ready() -> void:
 	dev_menu.request_drop_jar_finger.connect(_dev_drop_jar_finger)
 	dev_menu.request_restore_fingers.connect(_dev_restore_all_fingers)
 
+	main_menu.setup(audio, subviewport_container, camera_rig)
 	main_menu.selection_changed.connect(_on_menu_selection_changed)
-	main_menu.new_run_requested.connect(_on_menu_new_run)
-	main_menu.continue_requested.connect(_on_menu_continue)
-	main_menu.exit_requested.connect(_on_menu_exit)
+	main_menu.option_confirmed.connect(_on_menu_option_confirmed)
+	main_menu.modal_closed.connect(_on_menu_modal_closed)
 
 	_cursor_finger_tex = _prepare_cursor_texture(CURSOR_FINGER_TEX)
 	_cursor_cleaver_tex = _prepare_cursor_texture(CURSOR_CLEAVER_TEX)
@@ -176,7 +179,9 @@ func _prepare_cursor_texture(src: Texture2D) -> Texture2D:
 
 
 func _update_cursor() -> void:
-	var want_cleaver := (_phase == Phase.PLAYER_CHOP_SELECT) and (dev_menu == null or not dev_menu.is_menu_open())
+	var want_cleaver_play := (_phase == Phase.PLAYER_CHOP_SELECT) and (dev_menu == null or not dev_menu.is_menu_open())
+	var want_cleaver_menu := (_phase == Phase.MAIN_MENU) and _menu_mouse_in_hand_circle and not _menu_chopping and (main_menu == null or not main_menu.is_modal_open())
+	var want_cleaver := want_cleaver_play or want_cleaver_menu
 	var mode := 1 if want_cleaver else 0
 	if mode == _active_cursor_mode:
 		return
@@ -188,21 +193,65 @@ func _update_cursor() -> void:
 		Input.set_custom_mouse_cursor(tex, Input.CURSOR_POINTING_HAND, hotspot)
 
 
-func _pick_finger_under_mouse(window_pos: Vector2) -> int:
-	if _chop_candidates.is_empty():
-		return -1
+func _window_to_subviewport(window_pos: Vector2) -> Dictionary:
 	var sv := subviewport_container.get_child(0) as SubViewport
 	if sv == null or subviewport_container.size.x <= 0.0 or subviewport_container.size.y <= 0.0:
-		return -1
+		return {"valid": false, "pos": Vector2.ZERO, "size": Vector2.ZERO}
 	var local_pos := window_pos - subviewport_container.global_position
 	var sv_pos := Vector2(
 		local_pos.x * (float(sv.size.x) / subviewport_container.size.x),
 		local_pos.y * (float(sv.size.y) / subviewport_container.size.y)
 	)
+	return {"valid": true, "pos": sv_pos, "size": Vector2(sv.size)}
+
+
+func _pick_finger_under_mouse(window_pos: Vector2) -> int:
+	if _chop_candidates.is_empty():
+		return -1
+	var sv_info := _window_to_subviewport(window_pos)
+	if not sv_info["valid"]:
+		return -1
+	var sv_pos: Vector2 = sv_info["pos"]
+	var sv_size: Vector2 = sv_info["size"]
 	var best_idx := -1
-	var best_dist := float(sv.size.x) * 0.065
+	var best_dist := sv_size.x * 0.065
 	for i in range(_chop_candidates.size()):
 		var wpos := player_left_hand.get_finger_chop_world_pos(_chop_candidates[i])
+		if camera_rig.is_position_behind(wpos):
+			continue
+		var screen_pt := camera_rig.unproject_position(wpos)
+		var d := sv_pos.distance_to(screen_pt)
+		if d < best_dist:
+			best_dist = d
+			best_idx = i
+	return best_idx
+
+
+func _is_mouse_in_menu_hand_circle(window_pos: Vector2) -> bool:
+	var sv_info := _window_to_subviewport(window_pos)
+	if not sv_info["valid"]:
+		return false
+	var sv_pos: Vector2 = sv_info["pos"]
+	var sv_size: Vector2 = sv_info["size"]
+	var hand_center_world := player_left_hand.global_position + Vector3(0.0, 0.015, -0.055)
+	if camera_rig.is_position_behind(hand_center_world):
+		return false
+	var hand_center_sv := camera_rig.unproject_position(hand_center_world)
+	var circle_radius := sv_size.y * 0.37
+	return sv_pos.distance_to(hand_center_sv) <= circle_radius
+
+
+func _pick_menu_finger_under_mouse(window_pos: Vector2) -> int:
+	var sv_info := _window_to_subviewport(window_pos)
+	if not sv_info["valid"]:
+		return -1
+	var sv_pos: Vector2 = sv_info["pos"]
+	var sv_size: Vector2 = sv_info["size"]
+	var best_idx := -1
+	var best_dist := sv_size.x * 0.08
+	for i in range(HandController.FINGER_ORDER.size()):
+		var fname := HandController.FINGER_ORDER[i]
+		var wpos := player_left_hand.get_finger_chop_world_pos(fname)
 		if camera_rig.is_position_behind(wpos):
 			continue
 		var screen_pt := camera_rig.unproject_position(wpos)
@@ -217,7 +266,27 @@ func _unhandled_input(event: InputEvent) -> void:
 	if dev_menu.is_typing_notes():
 		return
 
-	# Allow hovering and clicking fingers directly with the Cleaver cursor during selection
+	# Main Menu Easter Egg: circular hitbox around Left Hand switches to Cleaver cursor,
+	# hovering each finger scrolls the menu, and clicking chops that finger to confirm!
+	if _phase == Phase.MAIN_MENU:
+		if event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			var in_circle := (not _menu_chopping and not main_menu.is_modal_open() and _is_mouse_in_menu_hand_circle(mm.position))
+			_menu_mouse_in_hand_circle = in_circle
+			if in_circle:
+				var hovered := _pick_menu_finger_under_mouse(mm.position)
+				if hovered >= 0:
+					main_menu.select_from_hand_hover(hovered)
+			return
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and not _menu_chopping and not main_menu.is_modal_open():
+				if _is_mouse_in_menu_hand_circle(mb.position):
+					var clicked := _pick_menu_finger_under_mouse(mb.position)
+					main_menu.activate_from_hand_click(clicked if clicked >= 0 else main_menu.get_selected_index())
+			return
+
+	# Allow hovering and clicking fingers directly with the Cleaver cursor during Ante self-chop selection
 	if _phase == Phase.PLAYER_CHOP_SELECT and not dev_menu.is_menu_open():
 		if event is InputEventMouseMotion:
 			var mm := event as InputEventMouseMotion
@@ -292,17 +361,20 @@ func _enter_main_menu(instant: bool = false) -> void:
 		_save_run_state()
 
 	_phase = Phase.MAIN_MENU
+	_menu_chopping = false
+	_menu_mouse_in_hand_circle = false
 	hud_layer.visible = false
 	if dev_menu != null:
 		if dev_menu.is_menu_open():
 			dev_menu.toggle_menu()
 		dev_menu.visible = false
 
-	# Keep the top-down right-side hand composition pure & unobstructed (hide lamp cage, keep spotlight!)
+	# Keep the top-down right-side Left Hand composition pure & unobstructed (hide lamp cage, keep spotlight!)
 	enemy_left_hand.visible = false
 	enemy_right_hand.visible = false
-	player_left_hand.visible = false
+	player_right_hand.visible = false
 	cleaver_rig.visible = false
+	cleaver_rig.snap_to_rest()
 	finger_jar.visible = false
 	table_ante_holder.visible = false
 	if _blood_splatter_holder != null:
@@ -314,16 +386,19 @@ func _enter_main_menu(instant: bool = false) -> void:
 	if lamp_cone != null:
 		lamp_cone.visible = false
 
-	player_right_hand.visible = true
-	player_right_hand.detach_from_socket()
-	player_right_hand.clear_finger_highlight()
-	var menu_hand_pos := Vector3(0.095, 0.048, 0.055)
-	var menu_hand_rot := Vector3(0.0, deg_to_rad(-8.0), 0.0)
+	# Cache active run's severed fingers and show all 5 fingers intact on YOUR LEFT HAND for menu choreography
+	_menu_cached_left_severed = player_left_hand.get_severed_fingers()
+	player_left_hand.restore_all_fingers()
+	player_left_hand.visible = true
+	player_left_hand.detach_from_socket()
+	player_left_hand.clear_finger_highlight()
+	var menu_hand_pos := Vector3(0.088, 0.048, 0.055)
+	var menu_hand_rot := Vector3(0.0, deg_to_rad(8.0), 0.0)
 	if instant:
-		player_right_hand.snap_to_world_transform(menu_hand_pos, menu_hand_rot)
+		player_left_hand.snap_to_world_transform(menu_hand_pos, menu_hand_rot)
 	else:
-		player_right_hand.move_to_world_transform(menu_hand_pos, menu_hand_rot)
-	player_right_hand.set_pose(HandController.Pose.MENU_DISPLAY)
+		player_left_hand.move_to_world_transform(menu_hand_pos, menu_hand_rot)
+	player_left_hand.set_pose(HandController.Pose.MENU_DISPLAY)
 
 	camera_rig.set_menu_mode(true, instant)
 	_menu_boot_silent = instant
@@ -334,6 +409,8 @@ func _enter_main_menu(instant: bool = false) -> void:
 
 
 func _leave_main_menu_to_table() -> void:
+	_menu_chopping = false
+	_menu_mouse_in_hand_circle = false
 	main_menu.hide_menu()
 	hud_layer.visible = true
 	if dev_menu != null:
@@ -342,7 +419,9 @@ func _leave_main_menu_to_table() -> void:
 	enemy_left_hand.visible = true
 	enemy_right_hand.visible = true
 	player_left_hand.visible = true
+	player_right_hand.visible = true
 	cleaver_rig.visible = true
+	cleaver_rig.snap_to_rest()
 	finger_jar.visible = true
 	table_ante_holder.visible = true
 	if _blood_splatter_holder != null:
@@ -354,21 +433,81 @@ func _leave_main_menu_to_table() -> void:
 	if lamp_cone != null:
 		lamp_cone.visible = true
 
-	player_right_hand.clear_menu_finger()
+	player_left_hand.clear_menu_finger()
 	camera_rig.set_menu_mode(false, false)
 
 
 func _on_menu_selection_changed(idx: int) -> void:
-	if _phase != Phase.MAIN_MENU:
+	if _phase != Phase.MAIN_MENU or _menu_chopping:
 		return
-	# Move Thumb -> Index -> Middle -> Ring -> Pinky in sync with menu selector!
-	player_right_hand.trigger_menu_finger(idx)
+	# Move Thumb -> Index -> Middle -> Ring -> Pinky on YOUR LEFT HAND in sync with menu selector!
+	player_left_hand.trigger_menu_finger(idx)
 	if not _menu_boot_silent:
 		audio.play_finger_select_tick()
 
 
+func _on_menu_option_confirmed(item_id: String, finger_idx: int) -> void:
+	if _phase != Phase.MAIN_MENU or _menu_chopping:
+		return
+	_menu_chopping = true
+	_menu_mouse_in_hand_circle = false
+	main_menu.set_input_locked(true)
+
+	# Chop the selected finger on YOUR LEFT HAND before executing the menu action!
+	var fname := HandController.FINGER_ORDER[clampi(finger_idx, 0, HandController.FINGER_ORDER.size() - 1)]
+	var chop_pt := player_left_hand.get_finger_chop_world_pos(fname)
+
+	cleaver_rig.visible = true
+	await cleaver_rig.play_menu_chop_slam(chop_pt)
+	audio.play_finger_chop()
+
+	var res: Dictionary = player_left_hand.sever_specific_finger(fname)
+	var sever_pos: Vector3 = res.get("world_pos", chop_pt)
+	if res.get("severed", false):
+		BloodFX.spawn_chop_spurt(
+			world_root,
+			sever_pos,
+			res.get("spurt_dir", Vector3(0.0, 0.2, -1.0)),
+			res.get("stump_node", null),
+			null
+		)
+
+	camera_rig.add_trauma(0.72)
+	lamp_rig.add_impulse(1.1)
+	_pulse_impact_light(Color(1.0, 0.16, 0.14), 4.2)
+	_trigger_screen_flash(Color(0.95, 0.12, 0.12), 0.65)
+	await _do_hit_stop(0.065)
+	await get_tree().create_timer(0.36).timeout
+
+	match item_id:
+		"new_run":
+			_on_menu_new_run()
+		"continue":
+			_on_menu_continue()
+		"tutorial":
+			cleaver_rig.visible = false
+			cleaver_rig.snap_to_rest()
+			main_menu.open_tutorial()
+		"settings":
+			cleaver_rig.visible = false
+			cleaver_rig.snap_to_rest()
+			main_menu.open_settings()
+		"exit":
+			_on_menu_exit()
+
+
+func _on_menu_modal_closed() -> void:
+	if _phase != Phase.MAIN_MENU:
+		return
+	player_left_hand.restore_all_fingers()
+	_menu_chopping = false
+	main_menu.set_input_locked(false)
+	player_left_hand.trigger_menu_finger(main_menu.get_selected_index())
+
+
 func _on_menu_new_run() -> void:
 	_clear_save_file()
+	_menu_cached_left_severed.clear()
 	_has_active_run = true
 	_leave_main_menu_to_table()
 	_start_new_run()
@@ -378,6 +517,7 @@ func _on_menu_new_run() -> void:
 func _on_menu_continue() -> void:
 	if _has_active_run and _paused_phase != Phase.GAME_OVER:
 		_leave_main_menu_to_table()
+		player_left_hand.apply_severed_fingers(_menu_cached_left_severed)
 		_phase = _paused_phase
 		if _phase == Phase.PLAYER_CHOP_SELECT:
 			player_right_hand.attach_to_socket(cleaver_rig.grip_socket)
@@ -395,13 +535,25 @@ func _on_menu_continue() -> void:
 		_leave_main_menu_to_table()
 		_setup_round(_round_num)
 	else:
+		player_left_hand.restore_all_fingers()
+		cleaver_rig.visible = false
+		cleaver_rig.snap_to_rest()
+		_menu_chopping = false
+		main_menu.set_input_locked(false)
 		main_menu.show_toast("NO SAVED RUN FOUND")
 
 
 func _on_menu_exit() -> void:
 	if _has_active_run and _phase != Phase.GAME_OVER:
+		# Save with true active severed state rather than temporary menu chop
+		player_left_hand.apply_severed_fingers(_menu_cached_left_severed)
 		_save_run_state()
 	if OS.has_feature("web"):
+		cleaver_rig.visible = false
+		cleaver_rig.snap_to_rest()
+		player_left_hand.restore_all_fingers()
+		_menu_chopping = false
+		main_menu.set_input_locked(false)
 		main_menu.show_toast("CLOSE THIS BROWSER TAB TO EXIT")
 		return
 	get_tree().quit()
