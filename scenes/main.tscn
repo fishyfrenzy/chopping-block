@@ -1,4 +1,4 @@
-[gd_scene load_steps=26 format=3]
+[gd_scene load_steps=28 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Shader" path="res://shaders/psx_postprocess.gdshader" id="2_post"]
@@ -17,6 +17,8 @@
 [ext_resource type="PackedScene" path="res://scenes/pot_tray_rig.tscn" id="15_pot_tray"]
 [ext_resource type="PackedScene" path="res://scenes/jewelry_box_rig.tscn" id="16_jewelry_box"]
 [ext_resource type="PackedScene" path="res://scenes/diegetic_odds_rig.tscn" id="17_diegetic_odds"]
+[ext_resource type="Script" path="res://scripts/dialogue_box.gd" id="18_dialogue"]
+[ext_resource type="FontFile" path="res://assets/fonts/buckshot_mono.ttf" id="19_mono_font"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
 shader = ExtResource("2_post")
@@ -106,7 +108,8 @@ corner_radius_bottom_right = 2
 corner_radius_bottom_left = 2
 
 [sub_resource type="Theme" id="Theme_minimal"]
-default_font_size = 18
+default_font = ExtResource("19_mono_font")
+default_font_size = 16
 Button/colors/font_color = Color(0.95, 0.9, 0.82, 1)
 Button/colors/font_disabled_color = Color(0.45, 0.41, 0.38, 0.8)
 Button/colors/font_focus_color = Color(1, 0.92, 0.72, 1)
@@ -129,6 +132,9 @@ script = ExtResource("13_dev")
 
 [node name="MainMenu" type="CanvasLayer" parent="."]
 script = ExtResource("14_menu")
+
+[node name="DialogueBox" type="CanvasLayer" parent="."]
+script = ExtResource("18_dialogue")
 
 [node name="PSXViewportContainer" type="SubViewportContainer" parent="."]
 texture_filter = 1
@@ -230,6 +236,13 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 0.18, 0.02)
 light_color = Color(1, 0.82, 0.42, 1)
 light_energy = 0.0
 omni_range = 1.8
+
+[node name="TutorialGlowLight" type="OmniLight3D" parent="PSXViewportContainer/SubViewport/World"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.45, 0.14, 0.06)
+light_color = Color(1, 0.80, 0.36, 1)
+light_energy = 0.0
+omni_range = 0.68
+omni_attenuation = 1.35
 
 [node name="HUD" type="CanvasLayer" parent="."]
 

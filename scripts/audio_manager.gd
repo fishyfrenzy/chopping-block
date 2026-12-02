@@ -51,11 +51,13 @@ var _last_select_idx: int = -1
 var _muted: bool = false
 var _windup_active: bool = false
 var _duck_tween: Tween = null
+var _dialogue_blip_stream: AudioStreamWAV = null
 
 
 func _ready() -> void:
 	# Keep audio fades & watchdogs immune to hit-stop time_scale changes
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_build_dialogue_blip_stream()
 
 	_ambience_player = AudioStreamPlayer.new()
 	var amb_stream: AudioStream = AMBIENCE_STREAM
@@ -224,3 +226,33 @@ func play_finger_reattach() -> void:
 func play_jar_drop() -> void:
 	_play_one_shot(SELECT_STREAMS[2], -5.0 + sfx_trim_db, randf_range(1.35, 1.65), 0.0)
 	_play_one_shot(SELECT_STREAMS[0], -10.0 + sfx_trim_db, randf_range(1.15, 1.35), 0.0)
+
+
+func _build_dialogue_blip_stream() -> void:
+	# Short 22ms gritty low-mid muffled click for Buckshot-style typewriter dialogue
+	var sample_rate := 22050
+	var count := int(sample_rate * 0.022)
+	var bytes := PackedByteArray()
+	bytes.resize(count * 2)
+	var phase := 0.0
+	for i in range(count):
+		var t := float(i) / float(count)
+		var env := sin(minf(t * 8.0, 1.0) * PI * 0.5) * pow(1.0 - t, 2.2)
+		var freq := lerpf(210.0, 115.0, t)
+		phase += (TAU * freq) / float(sample_rate)
+		var raw := (sin(phase) * 0.65 + sin(phase * 2.3) * 0.25 + randf_range(-0.18, 0.18)) * env
+		var s16 := clampi(int(raw * 24000.0), -32767, 32767)
+		bytes[i * 2] = s16 & 0xFF
+		bytes[i * 2 + 1] = (s16 >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = false
+	wav.data = bytes
+	_dialogue_blip_stream = wav
+
+
+func play_dialogue_blip() -> void:
+	if _dialogue_blip_stream == null:
+		return
+	_play_one_shot(_dialogue_blip_stream, -12.5 + sfx_trim_db, randf_range(0.88, 1.08), 0.0)

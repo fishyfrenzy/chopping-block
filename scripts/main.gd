@@ -25,11 +25,13 @@ const CURSOR_CLEAVER_TEX := preload("res://assets/ui/cursor_cleaver.png")
 const CURSOR_FINGER_HOTSPOT := Vector2(4, 4)
 const CURSOR_CLEAVER_HOTSPOT := Vector2(14, 34)
 const SAVE_PATH := "user://chopping_block_save.json"
+const PROFILE_PATH := "user://chopping_block_profile.json"
 
 # 3D Scene References
 @onready var audio: AudioManager = $AudioManager
 @onready var dev_menu: DevMenu = $DevMenu
 @onready var main_menu: MainMenu = $MainMenu
+@onready var dialogue_box: DialogueBox = $DialogueBox
 @onready var hud_layer: CanvasLayer = $HUD
 @onready var subviewport_container: SubViewportContainer = $PSXViewportContainer
 @onready var world_root: Node3D = $PSXViewportContainer/SubViewport/World
@@ -49,6 +51,7 @@ const SAVE_PATH := "user://chopping_block_save.json"
 @onready var diegetic_odds: DiegeticOddsRig = $PSXViewportContainer/SubViewport/World/DiegeticOddsRig
 @onready var table_ante_holder: Node3D = $PSXViewportContainer/SubViewport/World/TableAnteFingers
 @onready var impact_light: OmniLight3D = $PSXViewportContainer/SubViewport/World/ImpactLight
+@onready var tutorial_glow_light: OmniLight3D = $PSXViewportContainer/SubViewport/World/TutorialGlowLight
 
 # Minimal HUD References
 @onready var round_label: Label = $HUD/TopBar/RoundLabel
@@ -108,6 +111,18 @@ var _lucky_ring_equipped: bool = false
 var _enemy_probs: Array[int] = [34, 33, 33]
 var _enemy_probs_round: int = -1
 
+# Buckshot-Style Guided Intro & Soft Backlight Focus Glow State
+var _intro_tutorial_active: bool = false
+var _tut_glow_halo: MeshInstance3D = null
+var _tut_glow_halo_mat: StandardMaterial3D = null
+var _tut_glow_target_pos: Vector3 = Vector3(0.45, 0.14, 0.06)
+var _tut_glow_target_energy: float = 0.0
+var _tut_glow_current_energy: float = 0.0
+var _tut_glow_target_halo_scale: float = 0.38
+var _tut_glow_current_halo_scale: float = 0.38
+var _tut_glow_color: Color = Color(1.0, 0.80, 0.36)
+var _tut_glow_time: float = 0.0
+
 # Interactive Finger Selection State (when Player cuts their OWN Left Hand for Ante)
 var _chop_candidates: Array[String] = []
 var _chop_selected_idx: int = 0
@@ -134,6 +149,7 @@ func _ready() -> void:
 	_blood_splatter_holder = Node3D.new()
 	_blood_splatter_holder.name = "BloodSplatters"
 	world_root.add_child(_blood_splatter_holder)
+	_build_tutorial_glow_halo()
 
 	equip_ring_button.pressed.connect(_on_equip_lucky_ring)
 	reequip_ring_button.pressed.connect(_on_equip_lucky_ring)
@@ -147,7 +163,9 @@ func _ready() -> void:
 	chop_confirm_button.pressed.connect(_on_confirm_player_chop)
 	reattach_button.pressed.connect(_on_reattach_pressed)
 	continue_button.pressed.connect(_on_continue_pressed)
-	restart_button.pressed.connect(_start_new_run)
+	restart_button.pressed.connect(func(): _start_new_run(false))
+
+	dialogue_box.setup(audio)
 
 	dev_menu.setup(subviewport_container, world_root, camera_rig, lamp_rig, overhead_spot, cleaver_rig, audio)
 	dev_menu.request_test_player_chop.connect(_dev_trigger_player_chop)
@@ -183,6 +201,107 @@ func _process(delta: float) -> void:
 	if _impact_light_energy > 0.01:
 		_impact_light_energy = maxf(_impact_light_energy - delta * 18.0, 0.0)
 		impact_light.light_energy = _impact_light_energy
+
+	_update_tutorial_glow(delta)
+
+
+func _build_tutorial_glow_halo() -> void:
+	if tutorial_glow_light == null:
+		return
+	var tex_size := 64
+	var img := Image.create(tex_size, tex_size, false, Image.FORMAT_RGBA8)
+	var half := float(tex_size - 1) * 0.5
+	for y in range(tex_size):
+		for x in range(tex_size):
+			var dx := (float(x) - half) / half
+			var dy := (float(y) - half) / half
+			var r := sqrt(dx * dx + dy * dy)
+			var falloff := pow(clampf(1.0 - r, 0.0, 1.0), 2.35)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, falloff))
+	var glow_tex := ImageTexture.create_from_image(img)
+
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.0, 1.0)
+	_tut_glow_halo_mat = StandardMaterial3D.new()
+	_tut_glow_halo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_tut_glow_halo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_tut_glow_halo_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_tut_glow_halo_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_tut_glow_halo_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_tut_glow_halo_mat.no_depth_test = false
+	_tut_glow_halo_mat.albedo_texture = glow_tex
+	_tut_glow_halo_mat.albedo_color = Color(1.0, 0.80, 0.36, 0.0)
+
+	_tut_glow_halo = MeshInstance3D.new()
+	_tut_glow_halo.name = "TutorialGlowHalo"
+	_tut_glow_halo.mesh = quad
+	_tut_glow_halo.material_override = _tut_glow_halo_mat
+	_tut_glow_halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_tut_glow_halo.visible = false
+	tutorial_glow_light.add_child(_tut_glow_halo)
+
+
+func _set_tutorial_focus(world_pos: Vector3, glow_color: Color, glow_energy: float, cam_rot_deg: Vector3, cam_fov_offset: float, halo_scale: float = 0.38) -> void:
+	if _tut_glow_current_energy < 0.04 and tutorial_glow_light != null:
+		tutorial_glow_light.global_position = world_pos
+	_tut_glow_target_pos = world_pos
+	_tut_glow_color = glow_color
+	_tut_glow_target_energy = glow_energy
+	_tut_glow_target_halo_scale = halo_scale
+	camera_rig.set_focus_look(cam_rot_deg, cam_fov_offset)
+
+
+func _clear_tutorial_focus(reset_camera: bool = true) -> void:
+	_tut_glow_target_energy = 0.0
+	if reset_camera:
+		camera_rig.reset_focus()
+
+
+func _update_tutorial_glow(delta: float) -> void:
+	if tutorial_glow_light == null:
+		return
+	_tut_glow_time += delta
+	_tut_glow_current_energy = lerpf(_tut_glow_current_energy, _tut_glow_target_energy, clampf(delta * 5.2, 0.0, 1.0))
+	_tut_glow_current_halo_scale = lerpf(_tut_glow_current_halo_scale, _tut_glow_target_halo_scale, clampf(delta * 5.2, 0.0, 1.0))
+	tutorial_glow_light.global_position = tutorial_glow_light.global_position.lerp(_tut_glow_target_pos, clampf(delta * 6.0, 0.0, 1.0))
+	tutorial_glow_light.light_color = tutorial_glow_light.light_color.lerp(_tut_glow_color, clampf(delta * 6.0, 0.0, 1.0))
+
+	var breath := 1.0 + sin(_tut_glow_time * 2.5) * 0.08
+	tutorial_glow_light.light_energy = _tut_glow_current_energy * breath if _tut_glow_current_energy > 0.01 else 0.0
+
+	if _tut_glow_halo != null and _tut_glow_halo_mat != null:
+		var show_halo := _tut_glow_current_energy > 0.02
+		_tut_glow_halo.visible = show_halo
+		if show_halo:
+			var sc := _tut_glow_current_halo_scale * (1.0 + sin(_tut_glow_time * 2.5) * 0.04)
+			_tut_glow_halo.scale = Vector3.ONE * sc
+			var alpha := clampf((_tut_glow_current_energy / 1.5) * 0.40 * breath, 0.0, 0.44)
+			_tut_glow_halo_mat.albedo_color = Color(
+				tutorial_glow_light.light_color.r,
+				tutorial_glow_light.light_color.g,
+				tutorial_glow_light.light_color.b,
+				alpha
+			)
+
+
+func _has_seen_intro() -> bool:
+	if not FileAccess.file_exists(PROFILE_PATH):
+		return false
+	var f := FileAccess.open(PROFILE_PATH, FileAccess.READ)
+	if f == null:
+		return false
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if parsed is Dictionary:
+		return bool((parsed as Dictionary).get("intro_seen", false))
+	return false
+
+
+func _mark_intro_seen() -> void:
+	var f := FileAccess.open(PROFILE_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"intro_seen": true}))
+		f.close()
 
 
 func _prepare_cursor_texture(src: Texture2D) -> Texture2D:
@@ -306,6 +425,8 @@ func _pick_menu_finger_under_mouse(window_pos: Vector2) -> int:
 func _unhandled_input(event: InputEvent) -> void:
 	if dev_menu.is_typing_notes():
 		return
+	if dialogue_box != null and dialogue_box.is_blocking():
+		return
 
 	# Main Menu Easter Egg: circular hitbox around Left Hand switches to Cleaver cursor,
 	# hovering each finger scrolls the menu, and clicking chops that finger to confirm!
@@ -407,7 +528,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_continue_pressed()
 		Phase.GAME_OVER:
 			if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
-				_start_new_run()
+				_start_new_run(false)
 
 
 # ---------------------------------------------------------------------------
@@ -420,8 +541,14 @@ func _enter_main_menu(instant: bool = false) -> void:
 		_save_run_state()
 
 	_phase = Phase.MAIN_MENU
+	_intro_tutorial_active = false
 	_menu_chopping = false
 	_menu_mouse_in_hand_circle = false
+	if dialogue_box != null:
+		dialogue_box.hide_dialogue()
+	_clear_tutorial_focus(false)
+	center_callout.text = ""
+	sub_callout.text = ""
 	hud_layer.visible = false
 	if dev_menu != null:
 		if dev_menu.is_menu_open():
@@ -553,9 +680,7 @@ func _on_menu_option_confirmed(item_id: String, finger_idx: int) -> void:
 		"continue":
 			_on_menu_continue()
 		"tutorial":
-			cleaver_rig.visible = false
-			cleaver_rig.snap_to_rest()
-			main_menu.open_tutorial()
+			_on_menu_tutorial()
 		"settings":
 			cleaver_rig.visible = false
 			cleaver_rig.snap_to_rest()
@@ -689,7 +814,18 @@ func _on_menu_new_run() -> void:
 	cleaver_rig.snap_to_rest()
 	await _play_menu_reattach_animation()
 	_leave_main_menu_to_table()
-	_start_new_run()
+	_start_new_run(not _has_seen_intro())
+	_save_run_state()
+
+
+func _on_menu_tutorial() -> void:
+	_menu_cached_left_severed.clear()
+	_has_active_run = true
+	cleaver_rig.visible = false
+	cleaver_rig.snap_to_rest()
+	await _play_menu_reattach_animation()
+	_leave_main_menu_to_table()
+	_start_new_run(true)
 	_save_run_state()
 
 
@@ -844,9 +980,10 @@ func _pick_enemy_throw() -> ThrowChoice:
 	return ThrowChoice.SCISSORS
 
 
-func _start_new_run() -> void:
+func _start_new_run(with_intro: bool = false) -> void:
 	Engine.time_scale = 1.0
 	_has_active_run = true
+	_intro_tutorial_active = with_intro
 	_round_num = 1
 	_rounds_cleared = 0
 	_total_fingers_won = 0
@@ -855,6 +992,12 @@ func _start_new_run() -> void:
 	_round_cleared_flag = false
 	_lucky_ring_equipped = false
 	_enemy_probs_round = -1
+
+	if dialogue_box != null:
+		dialogue_box.hide_dialogue()
+	_clear_tutorial_focus(false)
+	center_callout.text = ""
+	sub_callout.text = ""
 
 	_clear_table_ante_meshes()
 	if _blood_splatter_holder != null:
@@ -880,14 +1023,43 @@ func _start_new_run() -> void:
 
 
 func _enter_ring_pick() -> void:
-	_phase = Phase.RING_PICK
 	_wins_needed = 2
 	_ante_required = 1
 	_round_quota = _get_quota_for_round(1)
 	_player_score = 0
 	_enemy_score = 0
-	_update_ui()
 
+	if _intro_tutorial_active:
+		# Beat 1: Tilt softly toward the open Jewelry Box + warm gold backlight glow behind it
+		_phase = Phase.RESOLVING
+		_update_ui()
+		center_callout.text = ""
+		sub_callout.text = ""
+		jewelry_box.open_lid(0.46)
+		_set_tutorial_focus(
+			jewelry_box.global_position + Vector3(0.06, 0.11, -0.11),
+			Color(1.0, 0.78, 0.34),
+			1.45,
+			Vector3(-13.5, -18.5, 0.0),
+			-10.0,
+			0.36
+		)
+		await get_tree().create_timer(0.55).timeout
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_and_wait("A CHARM FOR YOUR FIRST HAND.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_and_wait("SLIP THE LUCKY RING ON. IT READS MY TELLS.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		_phase = Phase.RING_PICK
+		_update_ui()
+		dialogue_box.show_persistent("TAKE THE RING FROM THE BOX.")
+		return
+
+	_phase = Phase.RING_PICK
+	_update_ui()
 	jewelry_box.open_lid(0.42)
 	camera_rig.set_focus_look(Vector3(-4.5, -10.5, 0.0), -4.0)
 	_show_callout("PICK YOUR RING", "LUCKY RING — REVEALS THE DEALER'S ODDS  •  CLICK RING OR [SPACE]", Color(1.0, 0.86, 0.42), 0.0)
@@ -899,6 +1071,9 @@ func _on_equip_lucky_ring() -> void:
 	var from_ring_pick := (_phase == Phase.RING_PICK)
 	_phase = Phase.RESOLVING
 	_update_ui()
+	if _intro_tutorial_active:
+		dialogue_box.hide_dialogue()
+		_clear_tutorial_focus(false)
 
 	jewelry_box.set_ring_hovered(false)
 	if not jewelry_box.is_open():
@@ -972,7 +1147,8 @@ func _on_equip_lucky_ring() -> void:
 	audio.play_finger_select_tick()
 	camera_rig.add_trauma(0.18)
 	_pulse_impact_light(Color(1.0, 0.86, 0.38), 1.8)
-	_show_callout("LUCKY RING EQUIPPED", "DEALER'S ODDS REVEALED  •  PROTECT YOUR THUMB", Color(1.0, 0.88, 0.44), 1.55)
+	if not _intro_tutorial_active:
+		_show_callout("LUCKY RING EQUIPPED", "DEALER'S ODDS REVEALED  •  PROTECT YOUR THUMB", Color(1.0, 0.88, 0.44), 1.55)
 
 	# Materialize the diegetic 3D Rock / Paper / Scissors odds above the table!
 	diegetic_odds.set_probabilities(_enemy_probs)
@@ -983,7 +1159,47 @@ func _on_equip_lucky_ring() -> void:
 	player_right_hand.set_pose(HandController.Pose.IDLE)
 	await get_tree().create_timer(0.32).timeout
 
-	if from_ring_pick:
+	if from_ring_pick and _intro_tutorial_active:
+		# Beat 2a: Tilt up onto floating 3D RPS Odds with soft golden backlight halo
+		_set_tutorial_focus(
+			diegetic_odds.global_position + Vector3(0.0, 0.02, -0.14),
+			Color(1.0, 0.80, 0.36),
+			1.55,
+			Vector3(6.5, 0.0, 0.0),
+			-9.5,
+			0.56
+		)
+		await get_tree().create_timer(0.36).timeout
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_and_wait("THESE ARE MY ODDS FOR THIS ROUND.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+
+		# Beat 2b: Tilt down onto Player's Left Hand & Thumb with warm amber glow behind it
+		var inspect_hand_pos := Vector3(-0.04, 0.072, 0.22)
+		player_left_hand.move_to_world_transform(inspect_hand_pos, Vector3(0.0, -0.06, 0.0))
+		player_left_hand.set_pose(HandController.Pose.INSPECT)
+		_set_tutorial_focus(
+			inspect_hand_pos + Vector3(0.0, 0.05, -0.11),
+			Color(1.0, 0.72, 0.30),
+			1.35,
+			Vector3(-18.5, 5.5, 0.0),
+			-9.0,
+			0.36
+		)
+		await get_tree().create_timer(0.36).timeout
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_and_wait("IT SITS ON YOUR THUMB. LOSE THE THUMB, LOSE THE SIGHT.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+
+		dialogue_box.hide_dialogue()
+		_clear_tutorial_focus(true)
+		await get_tree().create_timer(0.22).timeout
+		_setup_round(1)
+	elif from_ring_pick:
 		_setup_round(1)
 	else:
 		player_left_hand.move_to_world_transform(Vector3(-0.10, 0.06, 0.24), Vector3(0.0, -0.12, 0.0))
@@ -1041,6 +1257,35 @@ func _setup_round(round_number: int) -> void:
 	_ante_remaining = _ante_total_to_pay
 	_anted_this_round = 0
 
+	if _intro_tutorial_active and _round_num == 1:
+		# Beat 3: Tilt softly toward Pot Tray & Chopping Block + warm crimson-amber glow behind them
+		_phase = Phase.RESOLVING
+		_save_run_state()
+		_update_ui()
+		center_callout.text = ""
+		sub_callout.text = ""
+		_set_tutorial_focus(
+			pot_tray.global_position + Vector3(0.05, 0.08, -0.11),
+			Color(1.0, 0.44, 0.24),
+			1.45,
+			Vector3(-8.5, 9.5, 0.0),
+			-8.0,
+			0.40
+		)
+		await get_tree().create_timer(0.38).timeout
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_and_wait("ONE FINGER TO SIT AT THE TABLE.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_and_wait("CHOP YOUR OWN — OR PULL FROM YOUR JAR LATER.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		_phase = Phase.ANTE
+		_update_ui()
+		dialogue_box.show_persistent("PAY ONE FINGER INTO THE TRAY.")
+		return
+
 	_phase = Phase.ANTE
 	_save_run_state()
 	_update_ui()
@@ -1075,6 +1320,10 @@ func _on_ante_pressed() -> void:
 			_on_ante_from_jar_pressed()
 		return
 
+	if _intro_tutorial_active:
+		dialogue_box.hide_dialogue()
+		_clear_tutorial_focus(false)
+
 	_phase = Phase.RESOLVING
 	_update_ui()
 	await _begin_player_self_chop_selection()
@@ -1083,6 +1332,10 @@ func _on_ante_pressed() -> void:
 func _on_ante_from_jar_pressed() -> void:
 	if _phase != Phase.ANTE or _ante_remaining <= 0 or _jar_count <= 0:
 		return
+
+	if _intro_tutorial_active:
+		dialogue_box.hide_dialogue()
+		_clear_tutorial_focus(false)
 
 	_phase = Phase.RESOLVING
 	_update_ui()
@@ -1187,6 +1440,35 @@ func _continue_player_ante_payment() -> void:
 	# Dealer matches your Ante into the Pot Tray before the Best-of-3 begins!
 	if _anted_this_round > 0:
 		await _play_enemy_ante_chops(_anted_this_round)
+
+	if _intro_tutorial_active:
+		# Beat 4: Tilt gently onto the loaded Pot Tray + warm gold glow behind it
+		center_callout.text = ""
+		sub_callout.text = ""
+		_set_tutorial_focus(
+			pot_tray.global_position + Vector3(-0.02, 0.07, -0.11),
+			Color(1.0, 0.78, 0.34),
+			1.55,
+			Vector3(-8.5, 14.0, 0.0),
+			-8.5,
+			0.38
+		)
+		await get_tree().create_timer(0.34).timeout
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_and_wait("MATCHED. BEST OF THREE.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_and_wait("WINNER TAKES THE TRAY.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		dialogue_box.hide_dialogue()
+		_clear_tutorial_focus(true)
+		_intro_tutorial_active = false
+		_mark_intro_seen()
+		_phase = Phase.CHOOSE
+		_update_ui()
+		return
 
 	camera_rig.reset_focus()
 	_phase = Phase.CHOOSE
