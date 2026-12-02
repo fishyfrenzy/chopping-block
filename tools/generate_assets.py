@@ -183,31 +183,33 @@ def add_tapered_box(
     t11 = (x1_top, y_top, z1_top)
     t01 = (x0_top, y_top, z1_top)
 
-    def _emit(key, p0, p1, p2, p3):
+    def _emit(key, p0, p1, p2, p3, uv_coords=None):
         if key in skip or key not in face_rects:
             return
         rect, reg = face_rects[key]
+        if uv_coords is None:
+            uv_coords = ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
         mesh.add_quad(
             p0, p1, p2, p3,
-            rect_uv(rect, 0.0, 0.0),
-            rect_uv(rect, 1.0, 0.0),
-            rect_uv(rect, 1.0, 1.0),
-            rect_uv(rect, 0.0, 1.0),
+            rect_uv(rect, *uv_coords[0]),
+            rect_uv(rect, *uv_coords[1]),
+            rect_uv(rect, *uv_coords[2]),
+            rect_uv(rect, *uv_coords[3]),
             uv_region=reg,
         )
 
-    # Top (+Y): CCW looking from +Y
-    _emit("top", t00, t01, t11, t10)
-    # Bottom (-Y): CCW looking from -Y
-    _emit("bottom", b01, b00, b10, b11)
+    # Top (+Y): -X=left(u=0), +X=right(u=1), -Z=top(v=0), +Z=bottom(v=1)
+    _emit("top", t00, t01, t11, t10, ((0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)))
+    # Bottom (-Y): -X=left(u=0), +X=right(u=1), -Z=top(v=0), +Z=bottom(v=1)
+    _emit("bottom", b01, b00, b10, b11, ((0.0, 1.0), (0.0, 0.0), (1.0, 0.0), (1.0, 1.0)))
     # Front (+Z): CCW looking from +Z
-    _emit("front", t01, b01, b11, t11)
+    _emit("front", t01, b01, b11, t11, ((0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)))
     # Back (-Z): CCW looking from -Z
-    _emit("back", t10, b10, b00, t00)
+    _emit("back", t10, b10, b00, t00, ((0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)))
     # Right (+X): CCW looking from +X
-    _emit("right", t11, b11, b10, t10)
+    _emit("right", t11, b11, b10, t10, ((0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)))
     # Left (-X): CCW looking from -X
-    _emit("left", t00, b00, b01, t01)
+    _emit("left", t00, b00, b01, t01, ((0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)))
 
 
 def add_box(
@@ -604,10 +606,10 @@ def build_hand_modular():
             (-nw, ny + 0.001, nz_back),
             ( nw, ny + 0.001, nz_back),
             ( nw, ny, nz_front),
-            rect_uv(nail_rect, 0.0, 0.0),
             rect_uv(nail_rect, 0.0, 1.0),
-            rect_uv(nail_rect, 1.0, 1.0),
+            rect_uv(nail_rect, 0.0, 0.0),
             rect_uv(nail_rect, 1.0, 0.0),
+            rect_uv(nail_rect, 1.0, 1.0),
             uv_region=r_nails[1],
         )
 
@@ -683,10 +685,10 @@ def build_severed_finger():
         (-0.0076, 0.0096, -0.024),
         ( 0.0076, 0.0096, -0.024),
         ( 0.0068, 0.0062, -0.039),
-        rect_uv(r_nail[0], 0.0, 0.0),
         rect_uv(r_nail[0], 0.0, 1.0),
-        rect_uv(r_nail[0], 1.0, 1.0),
+        rect_uv(r_nail[0], 0.0, 0.0),
         rect_uv(r_nail[0], 1.0, 0.0),
+        rect_uv(r_nail[0], 1.0, 1.0),
         uv_region=r_nail[1],
     )
 
