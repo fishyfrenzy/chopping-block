@@ -19,6 +19,7 @@ const CHOICE_NAMES: Array[String] = ["ROCK", "PAPER", "SCISSORS"]
 const SEVERED_FINGER_MODEL := preload("res://assets/models/severed_finger.glb")
 
 # 3D Scene References
+@onready var audio: AudioManager = $AudioManager
 @onready var subviewport_container: SubViewportContainer = $PSXViewportContainer
 @onready var camera_rig: CameraRig = $PSXViewportContainer/SubViewport/World/Camera3D
 @onready var lamp_rig: LampSway = $PSXViewportContainer/SubViewport/World/OverheadLamp
@@ -129,6 +130,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if not key.pressed or key.echo:
 		return
+	if key.keycode == KEY_M:
+		audio.toggle_mute()
+		return
 
 	match _phase:
 		Phase.ANTE:
@@ -174,6 +178,7 @@ func _start_new_run() -> void:
 	_clear_table_ante_meshes()
 	finger_jar.clear_jar()
 	cleaver_rig.return_to_rest()
+	audio.stop_chop_windup()
 
 	player_left_hand.restore_all_fingers()
 	player_right_hand.restore_all_fingers()
@@ -273,6 +278,7 @@ func _on_ante_pressed() -> void:
 		var spawn_from := Vector3(0.03, 0.05, 0.05)
 		if player_left_hand.get_attached_count() > 0:
 			# Enemy menacingly scans across your remaining Left Hand fingers, then locks onto one!
+			audio.start_chop_windup()
 			var candidates := player_left_hand.get_attached_fingers_screen_order()
 			var chosen_name := candidates[randi() % candidates.size()]
 			var scan_steps := mini(candidates.size() + 2, 6)
@@ -282,12 +288,14 @@ func _on_ante_pressed() -> void:
 					scan_name = chosen_name
 				player_left_hand.highlight_finger(scan_name, Color(1.0, 0.2, 0.18))
 				cleaver_rig.hover_over_target(player_left_hand.get_finger_chop_world_pos(scan_name), true)
+				audio.play_finger_select_tick()
 				await get_tree().create_timer(0.15 if step < scan_steps - 1 else 0.32).timeout
 
 			# CHOP!!
 			var chop_pt := player_left_hand.get_finger_chop_world_pos(chosen_name)
 			_show_callout("CHOP!", chosen_name.to_upper() + " SEVERED", Color(1.0, 0.22, 0.24), 0.75)
 			await cleaver_rig.play_chop_windup_and_slam(chop_pt, true)
+			audio.play_finger_chop()
 
 			var res: Dictionary = player_left_hand.sever_specific_finger(chosen_name)
 			if res.get("severed", false):
@@ -377,6 +385,7 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 
 		player_right_hand.play_pump_slam(beat)
 		enemy_right_hand.play_pump_slam(beat)
+		audio.play_rps_beat(beat)
 		camera_rig.add_trauma(0.18 + float(beat) * 0.07)
 		lamp_rig.add_impulse(0.45 + float(beat) * 0.2)
 		await get_tree().create_timer(0.115 - float(beat) * 0.01).timeout
@@ -387,6 +396,7 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 	lamp_rig.add_impulse(1.05)
 
 	var outcome := _evaluate_rps(player_choice, enemy_choice)
+	audio.play_rps_finale(outcome)
 	var detail_str := "%s  VS  %s" % [CHOICE_NAMES[int(player_choice)], CHOICE_NAMES[int(enemy_choice)]]
 
 	if outcome == 1:
@@ -453,7 +463,9 @@ func _begin_player_chop_selection() -> void:
 	_chop_candidates = enemy_left_hand.get_attached_fingers_screen_order()
 	_chop_selected_idx = _chop_candidates.size() / 2
 	_phase = Phase.PLAYER_CHOP_SELECT
+	audio.start_chop_windup()
 	_apply_chop_highlight()
+	audio.play_finger_select_tick()
 	_update_ui()
 	_show_callout("PICK A FINGER", "[A / D] AIM CLEAVER   •   [SPACE] CHOP", Color(1.0, 0.86, 0.44), 1.4)
 
@@ -463,6 +475,7 @@ func _cycle_chop_selection(dir: int) -> void:
 		return
 	_chop_selected_idx = (_chop_selected_idx + dir + _chop_candidates.size()) % _chop_candidates.size()
 	_apply_chop_highlight()
+	audio.play_finger_select_tick()
 	_update_ui()
 
 
@@ -485,6 +498,7 @@ func _on_confirm_player_chop() -> void:
 
 	# Heavy Cleaver Wind-up & SLAM!!
 	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
+	audio.play_finger_chop()
 
 	var res: Dictionary = enemy_left_hand.sever_specific_finger(fname)
 	var sever_pos: Vector3 = res.get("world_pos", chop_pt)
@@ -504,6 +518,7 @@ func _on_confirm_player_chop() -> void:
 	camera_rig.set_focus_look(Vector3(-3.0, 8.0, 0.0), -2.5)
 	_launch_visual_finger_into_jar(sever_pos)
 	finger_jar.drop_finger(0.20)
+	_play_delayed_jar_clink(0.32)
 
 	await get_tree().create_timer(0.42).timeout
 	cleaver_rig.lift_after_chop()
@@ -588,6 +603,7 @@ func _resolve_match_win() -> void:
 		_jar_count += 1
 		_total_fingers_won += 1
 		finger_jar.drop_finger(0.18 + float(i) * 0.22)
+		_play_delayed_jar_clink(0.32 + float(i) * 0.22)
 		camera_rig.add_trauma(0.16)
 		_update_ui()
 
@@ -609,6 +625,7 @@ func _resolve_match_loss() -> void:
 	camera_rig.reset_focus()
 
 	enemy_right_hand.play_sweep_steal()
+	audio.play_rps_finale(-1)
 	camera_rig.add_trauma(0.75)
 	lamp_rig.add_impulse(1.3)
 	_trigger_screen_flash(Color(0.92, 0.10, 0.12), 0.72)
@@ -653,11 +670,18 @@ func _on_reattach_pressed() -> void:
 	finger_jar.pop_one_finger()
 	var res: Dictionary = player_left_hand.reattach_finger()
 	if res.get("reattached", false):
+		audio.play_finger_reattach()
 		camera_rig.add_trauma(0.28)
 		lamp_rig.add_impulse(0.42)
 		_pulse_impact_light(Color(1.0, 0.88, 0.62), 2.2)
 		_show_callout("REATTACHED " + String(res["name"]).to_upper(), "LEFT HAND %d / 5" % player_left_hand.get_attached_count(), Color(0.98, 0.90, 0.68), 0.85)
 	_update_ui()
+
+
+func _play_delayed_jar_clink(delay_sec: float) -> void:
+	await get_tree().create_timer(delay_sec).timeout
+	if is_inside_tree():
+		audio.play_jar_drop()
 
 
 func _on_continue_pressed() -> void:

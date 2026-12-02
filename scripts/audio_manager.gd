@@ -1,0 +1,163 @@
+class_name AudioManager
+extends Node
+
+const AMBIENCE_STREAM := preload("res://assets/audio/evil_ambience.ogg")
+const CHOP_WINDUP_STREAM := preload("res://assets/audio/chop_wind_up.mp3")
+const RPS_LOOP_STREAM := preload("res://assets/audio/rps_loop.mp3")
+const RPS_FINALE_STREAM := preload("res://assets/audio/rps_finale.mp3")
+
+const SELECT_STREAMS: Array[AudioStream] = [
+	preload("res://assets/audio/select/qubodupImpactMeat01.ogg"),
+	preload("res://assets/audio/select/qubodupImpactMeat02.ogg"),
+	preload("res://assets/audio/select/qubodupImpactMetal.ogg"),
+	preload("res://assets/audio/select/qubodupImpactStone.ogg"),
+	preload("res://assets/audio/select/qubodupImpactWood.ogg"),
+]
+# Volume trim per select clip so all 5 sound evenly punchy
+const SELECT_GAINS_DB: Array[float] = [-2.0, -3.0, 4.0, -5.0, -4.0]
+
+const WET_BREAK_STREAMS: Array[AudioStream] = [
+	preload("res://assets/audio/wet_break/Wet Break 1.wav"),
+	preload("res://assets/audio/wet_break/Wet Break 2.wav"),
+	preload("res://assets/audio/wet_break/Wet Break 3.wav"),
+	preload("res://assets/audio/wet_break/Wet Break 4.wav"),
+	preload("res://assets/audio/wet_break/Wet Break 5.wav"),
+	preload("res://assets/audio/wet_break/Wet Break 6.wav"),
+	preload("res://assets/audio/wet_break/Wet Break 7.wav"),
+	preload("res://assets/audio/wet_break/Wet Break 8.wav"),
+	preload("res://assets/audio/wet_break/Wet Break 9.wav"),
+	preload("res://assets/audio/wet_break/Wet Break 10.wav"),
+]
+const WET_BREAK_GAINS_DB: Array[float] = [0.0, -1.5, 4.0, -0.5, 0.5, 2.5, 1.5, 4.0, 4.0, 4.5]
+
+var _ambience_player: AudioStreamPlayer
+var _windup_player: AudioStreamPlayer
+var _rps_beat_player: AudioStreamPlayer
+var _sfx_pool: Array[AudioStreamPlayer] = []
+var _pool_idx: int = 0
+var _last_wet_idx: int = -1
+var _last_select_idx: int = -1
+var _muted: bool = false
+
+
+func _ready() -> void:
+	_ambience_player = AudioStreamPlayer.new()
+	var amb := AMBIENCE_STREAM.duplicate() as AudioStreamOggVorbis
+	if amb != null:
+		amb.loop = true
+		_ambience_player.stream = amb
+	else:
+		_ambience_player.stream = AMBIENCE_STREAM
+	_ambience_player.volume_db = -13.0
+	add_child(_ambience_player)
+
+	_windup_player = AudioStreamPlayer.new()
+	var wu := CHOP_WINDUP_STREAM.duplicate() as AudioStreamMP3
+	if wu != null:
+		wu.loop = true
+		_windup_player.stream = wu
+	else:
+		_windup_player.stream = CHOP_WINDUP_STREAM
+	_windup_player.volume_db = -7.0
+	add_child(_windup_player)
+
+	_rps_beat_player = AudioStreamPlayer.new()
+	_rps_beat_player.stream = RPS_LOOP_STREAM
+	add_child(_rps_beat_player)
+
+	for i in range(8):
+		var p := AudioStreamPlayer.new()
+		add_child(p)
+		_sfx_pool.append(p)
+
+	start_ambience()
+
+
+func start_ambience() -> void:
+	if not _ambience_player.playing:
+		_ambience_player.play()
+
+
+func toggle_mute() -> void:
+	_muted = not _muted
+	var master_idx := AudioServer.get_bus_index("Master")
+	if master_idx >= 0:
+		AudioServer.set_bus_mute(master_idx, _muted)
+
+
+func _play_one_shot(stream: AudioStream, volume_db: float = 0.0, pitch: float = 1.0, start_sec: float = 0.0) -> void:
+	var p := _sfx_pool[_pool_idx]
+	_pool_idx = (_pool_idx + 1) % _sfx_pool.size()
+	p.stop()
+	p.stream = stream
+	p.volume_db = volume_db
+	p.pitch_scale = pitch
+	p.play(start_sec)
+
+
+func play_rps_beat(beat_index: int) -> void:
+	# Escalate pitch slightly across beats 1 -> 2 -> 3 for punchy rhythm!
+	_rps_beat_player.stop()
+	_rps_beat_player.volume_db = -3.0 + float(beat_index) * 1.2
+	_rps_beat_player.pitch_scale = 0.96 + float(beat_index) * 0.08
+	_rps_beat_player.play(0.05)
+
+
+func play_rps_finale(outcome: int) -> void:
+	_rps_beat_player.stop()
+	var pitch := 1.04 if outcome == 1 else (0.86 if outcome == -1 else 0.96)
+	var vol := -1.0 if outcome != 0 else -4.0
+	_play_one_shot(RPS_FINALE_STREAM, vol, pitch, 0.14)
+
+
+func start_chop_windup() -> void:
+	# Duck ambient track slightly so the tense chop wind-up takes center stage
+	var tw := create_tween()
+	tw.tween_property(_ambience_player, "volume_db", -18.0, 0.25)
+	_windup_player.stop()
+	_windup_player.volume_db = -7.0
+	_windup_player.pitch_scale = randf_range(0.96, 1.04)
+	# Skip past leading quiet intro straight into the tension riser
+	_windup_player.play(3.6)
+
+
+func stop_chop_windup() -> void:
+	if _windup_player.playing:
+		_windup_player.stop()
+	var tw := create_tween()
+	tw.tween_property(_ambience_player, "volume_db", -13.0, 0.45)
+
+
+func play_finger_select_tick() -> void:
+	var idx := randi() % SELECT_STREAMS.size()
+	if idx == _last_select_idx:
+		idx = (idx + 1) % SELECT_STREAMS.size()
+	_last_select_idx = idx
+	var gain := SELECT_GAINS_DB[idx] - 3.5
+	_play_one_shot(SELECT_STREAMS[idx], gain, randf_range(0.95, 1.12), 0.0)
+
+
+func play_finger_chop() -> void:
+	stop_chop_windup()
+	var idx := randi() % WET_BREAK_STREAMS.size()
+	if idx == _last_wet_idx:
+		idx = (idx + 1) % WET_BREAK_STREAMS.size()
+	_last_wet_idx = idx
+	# Heavy wet bone crunch + wood block impact thud layered together!
+	_play_one_shot(WET_BREAK_STREAMS[idx], WET_BREAK_GAINS_DB[idx] + 1.5, randf_range(0.84, 0.98), 0.0)
+	_play_one_shot(SELECT_STREAMS[4], -4.5, randf_range(0.75, 0.88), 0.0)
+
+
+func play_finger_reattach() -> void:
+	var idx := randi() % WET_BREAK_STREAMS.size()
+	if idx == _last_wet_idx:
+		idx = (idx + 1) % WET_BREAK_STREAMS.size()
+	_last_wet_idx = idx
+	# Tighter, higher-pitched wet pop when snapping a finger back onto your Left Hand
+	_play_one_shot(WET_BREAK_STREAMS[idx], WET_BREAK_GAINS_DB[idx] - 2.0, randf_range(1.16, 1.32), 0.0)
+
+
+func play_jar_drop() -> void:
+	# Crisp high-pitched clink/plop as the severed finger tumbles into the glass jar
+	_play_one_shot(SELECT_STREAMS[2], -5.0, randf_range(1.35, 1.65), 0.0)
+	_play_one_shot(SELECT_STREAMS[0], -10.0, randf_range(1.15, 1.35), 0.0)

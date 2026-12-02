@@ -1,4 +1,4 @@
-[gd_scene load_steps=20 format=3]
+[gd_scene load_steps=21 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Shader" path="res://shaders/psx_postprocess.gdshader" id="2_post"]
@@ -11,6 +11,7 @@
 [ext_resource type="PackedScene" path="res://scenes/hand_left_controller.tscn" id="9_hand_left"]
 [ext_resource type="PackedScene" path="res://scenes/cleaver_rig.tscn" id="10_cleaver"]
 [ext_resource type="PackedScene" path="res://scenes/finger_jar_rig.tscn" id="11_jar"]
+[ext_resource type="Script" path="res://scripts/audio_manager.gd" id="12_audio"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
 shader = ExtResource("2_post")
@@ -114,6 +115,9 @@ Button/styles/pressed = SubResource("StyleBoxFlat_btn_pressed")
 
 [node name="Main" type="Node"]
 script = ExtResource("1_main")
+
+[node name="AudioManager" type="Node" parent="."]
+script = ExtResource("12_audio")
 
 [node name="PSXViewportContainer" type="SubViewportContainer" parent="."]
 texture_filter = 1
