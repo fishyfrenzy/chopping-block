@@ -170,22 +170,24 @@ func shake_selector_bar() -> void:
 	tw.tween_property(_selector_bar, "position:x", orig_x, 0.04)
 
 
+func _input(event: InputEvent) -> void:
+	if not _active or _modal_open == "":
+		return
+	if event is InputEventKey:
+		var k := event as InputEventKey
+		if k.pressed and not k.echo:
+			if k.keycode == KEY_ESCAPE or k.keycode == KEY_BACKSPACE or (_modal_open == "tutorial" and (k.keycode == KEY_SPACE or k.keycode == KEY_ENTER)):
+				_close_modal()
+				get_viewport().set_input_as_handled()
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if not _active:
+	if not _active or _modal_open != "" or _input_locked:
 		return
 	if not (event is InputEventKey):
 		return
 	var k := event as InputEventKey
 	if not k.pressed or k.echo:
-		return
-
-	if _modal_open != "":
-		if k.keycode == KEY_ESCAPE or k.keycode == KEY_BACKSPACE or (_modal_open == "tutorial" and (k.keycode == KEY_SPACE or k.keycode == KEY_ENTER)):
-			_close_modal()
-			get_viewport().set_input_as_handled()
-		return
-
-	if _input_locked:
 		return
 
 	if k.keycode == KEY_W or k.keycode == KEY_UP:
@@ -502,7 +504,7 @@ func _build_ui() -> void:
 	_root.add_child(bottom_bar)
 
 	var left_hint := Label.new()
-	left_hint.text = "CHOPPING BLOCK  •  v0.8.1"
+	left_hint.text = "CHOPPING BLOCK  •  v0.8.2"
 	left_hint.anchor_top = 0.0
 	left_hint.anchor_bottom = 1.0
 	left_hint.offset_left = 26

@@ -185,8 +185,8 @@ func set_pose(pose: Pose) -> void:
 			_target_model_pos = Vector3(0.0, 0.010, 0.0)
 			_target_model_rot = Vector3(0.0, 0.0, 0.0)
 		Pose.GRAB_PIN:
-			_target_model_pos = Vector3(0.0, 0.022, 0.0)
-			_target_model_rot = Vector3(deg_to_rad(-10.0), 0.0, deg_to_rad(-8.0 * side_sign))
+			_target_model_pos = Vector3(0.0, 0.018, 0.0)
+			_target_model_rot = Vector3(deg_to_rad(-6.0), 0.0, deg_to_rad(-22.0 * side_sign))
 		Pose.HOLD_CLEAVER:
 			# Zero local offset so palm sits dead-on the Cleaver GripSocket!
 			_target_model_pos = Vector3.ZERO
@@ -343,6 +343,32 @@ func sever_next_finger() -> Dictionary:
 	return {"severed": false, "name": "", "world_pos": global_position}
 
 
+func peek_next_reattach_finger() -> String:
+	if not _severed_stack.is_empty():
+		return _severed_stack.back()
+	for cand in SEVER_ORDER:
+		if not _attached.get(cand, false):
+			return cand
+	return ""
+
+
+func get_finger_stump_world_pos(fname: String) -> Vector3:
+	var snode := _stump_nodes.get(fname) as Node3D
+	if snode != null:
+		return snode.global_position
+	return get_finger_chop_world_pos(fname)
+
+
+func get_finger_reattach_slot(fname: String) -> Dictionary:
+	var stump_pos := get_finger_stump_world_pos(fname)
+	var fnode := _finger_nodes.get(fname) as Node3D
+	if fnode != null:
+		var mid_pos := fnode.to_global(Vector3(0.0, 0.0, -0.042))
+		var fwd_dir := (-fnode.global_transform.basis.z).normalized()
+		return {"mid_pos": mid_pos, "fwd_dir": fwd_dir, "stump_pos": stump_pos}
+	return {"mid_pos": stump_pos, "fwd_dir": Vector3(0.0, 0.0, -1.0), "stump_pos": stump_pos}
+
+
 func reattach_finger() -> Dictionary:
 	var fname := ""
 	if not _severed_stack.is_empty():
@@ -356,18 +382,18 @@ func reattach_finger() -> Dictionary:
 		return {"reattached": false, "name": ""}
 
 	_attached[fname] = true
-	_finger_pop_scale[fname] = 1.48
+	_finger_pop_scale[fname] = 1.18
 	var fnode := _finger_nodes.get(fname) as Node3D
 	var snode := _stump_nodes.get(fname) as Node3D
 	if fnode != null:
 		fnode.visible = true
-		fnode.scale = Vector3.ONE * 1.48
+		fnode.scale = Vector3.ONE * 1.18
 	if snode != null:
 		snode.visible = false
 
 	_impulse_pos += Vector3(0.0, -0.018, -0.015)
 	_impulse_rot += Vector3(deg_to_rad(-7.0), 0.0, deg_to_rad(5.0))
-	trigger_flash(Color(0.95, 0.86, 0.62), 0.48)
+	trigger_flash(Color(0.90, 0.34, 0.26), 0.22)
 	return {"reattached": true, "name": fname}
 
 
@@ -452,9 +478,17 @@ func _get_finger_target_angles(fname: String) -> Dictionary:
 					return {"px": -8.0, "py": -17.0 * s, "dx": -9.0}
 
 		Pose.GRAB_PIN:
-			if fname == "Thumb":
-				return {"px": -32.0, "py": -18.0 * s, "dx": -34.0}
-			return {"px": -52.0, "py": 0.0, "dx": -56.0}
+			match fname:
+				"Thumb":
+					return {"px": -12.0, "py": -30.0 * s, "dx": -18.0}
+				"Index":
+					return {"px": -14.0, "py": 8.0 * s, "dx": -24.0}
+				"Middle":
+					return {"px": -52.0, "py": 0.0, "dx": -58.0}
+				"Ring":
+					return {"px": -70.0, "py": 0.0, "dx": -76.0}
+				"Pinky":
+					return {"px": -78.0, "py": 0.0, "dx": -82.0}
 
 		Pose.HOLD_CLEAVER:
 			# Tight hammer-fist gripping the wooden cleaver handle with thumb braced along the spine!

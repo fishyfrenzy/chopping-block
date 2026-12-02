@@ -496,19 +496,113 @@ func _on_menu_option_confirmed(item_id: String, finger_idx: int) -> void:
 			_on_menu_exit()
 
 
+const CARRIED_FINGER_MODEL_POS := Vector3(-0.048, -0.012, -0.118)
+const GRAB_PIN_MODEL_POS := Vector3(0.0, 0.018, 0.0)
+const GRAB_PIN_MODEL_ROT := Vector3(-0.10472, 0.0, -0.38397) # (-6 deg, 0, -22 deg)
+
+
+func _compute_right_hand_pos_for_carried_finger(target_world_pos: Vector3, hand_rot: Vector3) -> Vector3:
+	var model_basis := Basis.from_euler(GRAB_PIN_MODEL_ROT)
+	var held_in_hand := GRAB_PIN_MODEL_POS + model_basis * CARRIED_FINGER_MODEL_POS
+	var held_world_offset := Basis.from_euler(hand_rot).scaled(player_right_hand.scale) * held_in_hand
+	return target_world_pos - held_world_offset
+
+
+func _attach_carried_finger_to_right_hand(local_yaw_deg: float = -54.0) -> Node3D:
+	var held := SEVERED_FINGER_MODEL.instantiate() as Node3D
+	player_right_hand.model_root.add_child(held)
+	PSXMaterialHelper.apply_psx_materials(held, "severed_finger", Color(0.96, 0.91, 0.86, 1.0), 0.0)
+	held.scale = Vector3.ONE * 1.04
+	# Pinched cleanly at the tips of Right Hand's Thumb & Index, extending forward into view
+	held.position = CARRIED_FINGER_MODEL_POS
+	held.rotation = Vector3(deg_to_rad(6.0), deg_to_rad(local_yaw_deg), deg_to_rad(20.0))
+	return held
+
+
+func _play_menu_reattach_animation() -> void:
+	var fname := player_left_hand.peek_next_reattach_finger()
+	if fname == "":
+		_menu_chopping = false
+		main_menu.set_input_locked(false)
+		return
+
+	_menu_chopping = true
+	main_menu.set_input_locked(true)
+
+	var slot: Dictionary = player_left_hand.get_finger_reattach_slot(fname)
+	var mid_pos: Vector3 = slot["mid_pos"]
+	var fwd_dir: Vector3 = slot["fwd_dir"]
+
+	# Approach naturally from the right/bottom-right so neither palm nor wrist blocks the bloody stump or pinched finger
+	var approach_yaw := deg_to_rad(56.0)
+	var hover_rot := Vector3(deg_to_rad(-4.0), approach_yaw, 0.0)
+	var press_rot := Vector3(deg_to_rad(-11.0), approach_yaw, 0.0)
+	var start_rot := Vector3(0.0, approach_yaw, 0.0)
+
+	var hover_finger_pt := mid_pos + fwd_dir * 0.024 + Vector3(0.0, 0.048, 0.0)
+	var press_finger_pt := mid_pos + Vector3(0.0, 0.008, 0.0)
+	var offscreen_pos := _compute_right_hand_pos_for_carried_finger(hover_finger_pt + Vector3(0.24, 0.07, 0.08), start_rot)
+	var hover_pos := _compute_right_hand_pos_for_carried_finger(hover_finger_pt, hover_rot)
+	var press_pos := _compute_right_hand_pos_for_carried_finger(press_finger_pt, press_rot)
+
+	# Align the held severed finger parallel to the exact missing digit (Thumb angles outward vs fingers!)
+	var digit_world_yaw := atan2(-fwd_dir.x, -fwd_dir.z)
+	var held_local_yaw_deg := rad_to_deg(digit_world_yaw - approach_yaw)
+
+	player_right_hand.visible = true
+	player_right_hand.detach_from_socket()
+	player_right_hand.clear_finger_highlight()
+	player_right_hand.snap_to_world_transform(offscreen_pos, start_rot)
+	player_right_hand.set_pose(HandController.Pose.GRAB_PIN)
+
+	var held := _attach_carried_finger_to_right_hand(held_local_yaw_deg)
+	# Subtle off-screen jar clink as we pluck a spare finger from the jar
+	audio.play_jar_drop()
+
+	# 1. Glide in carrying the severed finger clearly pinched between thumb & index right above the bloody stump
+	player_right_hand.move_to_world_transform(hover_pos, hover_rot)
+	await get_tree().create_timer(0.34).timeout
+
+	# 2. Slide & press the severed finger straight back onto the open bloody stump
+	player_right_hand.move_to_world_transform(press_pos, press_rot)
+	await get_tree().create_timer(0.22).timeout
+
+	# 3. Wet fleshy snap reattach!
+	if is_instance_valid(held):
+		held.visible = false
+		held.queue_free()
+	player_left_hand.reattach_finger()
+	audio.play_finger_reattach()
+	camera_rig.add_trauma(0.24)
+	lamp_rig.add_impulse(0.35)
+	_pulse_impact_light(Color(0.96, 0.45, 0.32), 0.75)
+	await get_tree().create_timer(0.18).timeout
+
+	# 4. Release pinch and pull Right Hand smoothly back out of frame
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+	player_right_hand.move_to_world_transform(offscreen_pos, start_rot)
+	await get_tree().create_timer(0.28).timeout
+
+	if _phase == Phase.MAIN_MENU:
+		player_right_hand.visible = false
+		_menu_chopping = false
+		main_menu.set_input_locked(false)
+		player_left_hand.trigger_menu_finger(main_menu.get_selected_index())
+
+
 func _on_menu_modal_closed() -> void:
 	if _phase != Phase.MAIN_MENU:
 		return
-	player_left_hand.restore_all_fingers()
-	_menu_chopping = false
-	main_menu.set_input_locked(false)
-	player_left_hand.trigger_menu_finger(main_menu.get_selected_index())
+	await _play_menu_reattach_animation()
 
 
 func _on_menu_new_run() -> void:
 	_clear_save_file()
 	_menu_cached_left_severed.clear()
 	_has_active_run = true
+	cleaver_rig.visible = false
+	cleaver_rig.snap_to_rest()
+	await _play_menu_reattach_animation()
 	_leave_main_menu_to_table()
 	_start_new_run()
 	_save_run_state()
@@ -535,11 +629,9 @@ func _on_menu_continue() -> void:
 		_leave_main_menu_to_table()
 		_setup_round(_round_num)
 	else:
-		player_left_hand.restore_all_fingers()
 		cleaver_rig.visible = false
 		cleaver_rig.snap_to_rest()
-		_menu_chopping = false
-		main_menu.set_input_locked(false)
+		await _play_menu_reattach_animation()
 		main_menu.show_toast("NO SAVED RUN FOUND")
 
 
@@ -551,9 +643,7 @@ func _on_menu_exit() -> void:
 	if OS.has_feature("web"):
 		cleaver_rig.visible = false
 		cleaver_rig.snap_to_rest()
-		player_left_hand.restore_all_fingers()
-		_menu_chopping = false
-		main_menu.set_input_locked(false)
+		await _play_menu_reattach_animation()
 		main_menu.show_toast("CLOSE THIS BROWSER TAB TO EXIT")
 		return
 	get_tree().quit()
@@ -1156,15 +1246,101 @@ func _on_reattach_pressed() -> void:
 	if player_left_hand.get_missing_count() <= 0 or _jar_count <= 0:
 		return
 
+	var fname := player_left_hand.peek_next_reattach_finger()
+	if fname == "":
+		return
+
+	_phase = Phase.RESOLVING
+	_update_ui()
+
+	# Present Player Left Hand clearly in the warm spotlight
+	player_left_hand.move_to_world_transform(Vector3(-0.06, 0.055, 0.21), Vector3(0.0, -0.08, 0.0))
+	player_left_hand.set_pose(HandController.Pose.ON_BLOCK)
+
+	# 1. Reach Right Hand cleanly over the Finger Jar mouth
+	var jar_mouth := finger_jar.drop_point.global_position
+	var jar_yaw := deg_to_rad(58.0)
+	var jar_hover_rot := Vector3(deg_to_rad(-8.0), jar_yaw, 0.0)
+	var jar_dip_rot := Vector3(deg_to_rad(-24.0), jar_yaw, 0.0)
+	var jar_lift_rot := Vector3(deg_to_rad(-2.0), jar_yaw, 0.0)
+	player_right_hand.set_pose(HandController.Pose.GRAB_PIN)
+	player_right_hand.move_to_world_transform(
+		_compute_right_hand_pos_for_carried_finger(jar_mouth + Vector3(0.0, 0.03, 0.0), jar_hover_rot),
+		jar_hover_rot
+	)
+	camera_rig.set_focus_look(Vector3(-4.0, 7.5, 0.0), -2.5)
+	await get_tree().create_timer(0.28).timeout
+
+	# 2. Dip thumb & index into the glass jar and physically pluck a severed finger out!
+	player_right_hand.move_to_world_transform(
+		_compute_right_hand_pos_for_carried_finger(jar_mouth + Vector3(0.0, -0.14, 0.0), jar_dip_rot),
+		jar_dip_rot
+	)
+	await get_tree().create_timer(0.20).timeout
+
 	_jar_count -= 1
 	finger_jar.pop_one_finger()
+	audio.play_jar_drop()
+	var slot: Dictionary = player_left_hand.get_finger_reattach_slot(fname)
+	var mid_pos: Vector3 = slot["mid_pos"]
+	var fwd_dir: Vector3 = slot["fwd_dir"]
+	var place_yaw := deg_to_rad(52.0)
+	var digit_world_yaw := atan2(-fwd_dir.x, -fwd_dir.z)
+	var held_local_yaw_deg := rad_to_deg(digit_world_yaw - place_yaw)
+	var held := _attach_carried_finger_to_right_hand(held_local_yaw_deg)
+	_update_ui()
+
+	# 3. Lift the grabbed severed finger clearly out of the glass jar
+	player_right_hand.move_to_world_transform(
+		_compute_right_hand_pos_for_carried_finger(jar_mouth + Vector3(0.0, 0.05, 0.0), jar_lift_rot),
+		jar_lift_rot
+	)
+	camera_rig.set_focus_look(Vector3(-5.0, 2.5, 0.0), -3.0)
+	await get_tree().create_timer(0.22).timeout
+
+	# 4. Swing across, align inline above the bloody stump on Your Left Hand, and press it right back on!
+	slot = player_left_hand.get_finger_reattach_slot(fname)
+	mid_pos = slot["mid_pos"]
+	fwd_dir = slot["fwd_dir"]
+	var place_hover_rot := Vector3(deg_to_rad(-6.0), place_yaw, 0.0)
+	var place_press_rot := Vector3(deg_to_rad(-14.0), place_yaw, 0.0)
+	var hover_pt := mid_pos + fwd_dir * 0.022 + Vector3(0.0, 0.058, 0.0)
+	var press_pt := mid_pos + Vector3(0.0, 0.010, 0.0)
+
+	player_right_hand.move_to_world_transform(
+		_compute_right_hand_pos_for_carried_finger(hover_pt, place_hover_rot),
+		place_hover_rot
+	)
+	await get_tree().create_timer(0.28).timeout
+
+	player_right_hand.move_to_world_transform(
+		_compute_right_hand_pos_for_carried_finger(press_pt, place_press_rot),
+		place_press_rot
+	)
+	await get_tree().create_timer(0.20).timeout
+
+	if is_instance_valid(held):
+		held.visible = false
+		held.queue_free()
+
 	var res: Dictionary = player_left_hand.reattach_finger()
 	if res.get("reattached", false):
 		audio.play_finger_reattach()
-		camera_rig.add_trauma(0.28)
-		lamp_rig.add_impulse(0.42)
-		_pulse_impact_light(Color(1.0, 0.88, 0.62), 2.2)
+		camera_rig.add_trauma(0.26)
+		lamp_rig.add_impulse(0.40)
+		_pulse_impact_light(Color(0.96, 0.45, 0.32), 0.90)
 		_show_callout("REATTACHED " + String(res["name"]).to_upper(), "LEFT HAND %d / 5" % player_left_hand.get_attached_count(), Color(0.98, 0.90, 0.68), 0.85)
+	await get_tree().create_timer(0.20).timeout
+
+	# Return Right Hand home & keep Left Hand lifted cleanly for any additional reattaches
+	player_right_hand.return_to_home()
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+	player_left_hand.move_to_world_transform(Vector3(-0.10, 0.06, 0.24), Vector3(0.0, -0.12, 0.0))
+	player_left_hand.set_pose(HandController.Pose.INSPECT)
+	camera_rig.set_focus_look(Vector3(-5.0, 3.5, 0.0), -2.5)
+
+	_phase = Phase.BETWEEN_ROUNDS
+	_save_run_state()
 	_update_ui()
 
 
