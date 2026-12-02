@@ -1,0 +1,334 @@
+[gd_scene load_steps=17 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Shader" path="res://shaders/psx_postprocess.gdshader" id="2_post"]
+[ext_resource type="Script" path="res://scripts/camera_rig.gd" id="3_cam"]
+[ext_resource type="Script" path="res://scripts/lamp_sway.gd" id="4_lamp_script"]
+[ext_resource type="PackedScene" path="res://assets/models/overhead_lamp.glb" id="5_lamp_model"]
+[ext_resource type="PackedScene" path="res://assets/models/desk.glb" id="6_desk_model"]
+[ext_resource type="PackedScene" path="res://scenes/hand_controller.tscn" id="7_hand"]
+[ext_resource type="PackedScene" path="res://scenes/finger_jar_rig.tscn" id="8_jar"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
+shader = ExtResource("2_post")
+shader_parameter/color_levels = 24.0
+shader_parameter/dither_strength = 0.95
+shader_parameter/vignette_intensity = 0.78
+shader_parameter/vignette_softness = 0.62
+shader_parameter/scanline_strength = 0.06
+shader_parameter/screen_flash_color = Color(0.95, 0.15, 0.12, 1)
+shader_parameter/screen_flash_amount = 0.0
+
+[sub_resource type="Environment" id="Environment_tabletop"]
+background_mode = 1
+background_color = Color(0.012, 0.01, 0.01, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.16, 0.12, 0.1, 1)
+ambient_light_energy = 0.28
+fog_enabled = true
+fog_light_color = Color(0.016, 0.012, 0.012, 1)
+fog_density = 0.22
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_desk"]
+size = Vector3(1.6, 0.06, 0.96)
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_normal"]
+content_margin_left = 18.0
+content_margin_top = 10.0
+content_margin_right = 18.0
+content_margin_bottom = 10.0
+bg_color = Color(0.06, 0.05, 0.05, 0.86)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.46, 0.36, 0.28, 0.9)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_hover"]
+content_margin_left = 18.0
+content_margin_top = 10.0
+content_margin_right = 18.0
+content_margin_bottom = 10.0
+bg_color = Color(0.16, 0.11, 0.09, 0.94)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.95, 0.78, 0.45, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_pressed"]
+content_margin_left = 18.0
+content_margin_top = 10.0
+content_margin_right = 18.0
+content_margin_bottom = 10.0
+bg_color = Color(0.28, 0.14, 0.1, 0.96)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(1, 0.88, 0.6, 1)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_btn_disabled"]
+content_margin_left = 18.0
+content_margin_top = 10.0
+content_margin_right = 18.0
+content_margin_bottom = 10.0
+bg_color = Color(0.04, 0.04, 0.04, 0.55)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.22, 0.19, 0.17, 0.6)
+corner_radius_top_left = 2
+corner_radius_top_right = 2
+corner_radius_bottom_right = 2
+corner_radius_bottom_left = 2
+
+[sub_resource type="Theme" id="Theme_minimal"]
+default_font_size = 18
+Button/colors/font_color = Color(0.95, 0.9, 0.82, 1)
+Button/colors/font_disabled_color = Color(0.45, 0.41, 0.38, 0.8)
+Button/colors/font_focus_color = Color(1, 0.92, 0.72, 1)
+Button/colors/font_hover_color = Color(1, 0.94, 0.78, 1)
+Button/colors/font_pressed_color = Color(1, 0.96, 0.86, 1)
+Button/styles/disabled = SubResource("StyleBoxFlat_btn_disabled")
+Button/styles/focus = SubResource("StyleBoxFlat_btn_hover")
+Button/styles/hover = SubResource("StyleBoxFlat_btn_hover")
+Button/styles/normal = SubResource("StyleBoxFlat_btn_normal")
+Button/styles/pressed = SubResource("StyleBoxFlat_btn_pressed")
+
+[node name="Main" type="Node"]
+script = ExtResource("1_main")
+
+[node name="PSXViewportContainer" type="SubViewportContainer" parent="."]
+texture_filter = 1
+material = SubResource("ShaderMaterial_psx_post")
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+stretch = true
+stretch_shrink = 3
+
+[node name="SubViewport" type="SubViewport" parent="PSXViewportContainer"]
+handle_input_locally = false
+msaa_3d = 0
+size = Vector2i(426, 240)
+render_target_update_mode = 4
+
+[node name="World" type="Node3D" parent="PSXViewportContainer/SubViewport"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="PSXViewportContainer/SubViewport/World"]
+environment = SubResource("Environment_tabletop")
+
+[node name="Camera3D" type="Camera3D" parent="PSXViewportContainer/SubViewport/World"]
+transform = Transform3D(1, 0, 0, 0, 0.838671, 0.544639, 0, -0.544639, 0.838671, 0, 0.56, 0.72)
+current = true
+fov = 52.0
+near = 0.03
+far = 16.0
+script = ExtResource("3_cam")
+
+[node name="OverheadLamp" type="Node3D" parent="PSXViewportContainer/SubViewport/World"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.38, -0.04)
+script = ExtResource("4_lamp_script")
+
+[node name="LampModel" parent="PSXViewportContainer/SubViewport/World/OverheadLamp" instance=ExtResource("5_lamp_model")]
+
+[node name="OverheadSpot" type="SpotLight3D" parent="PSXViewportContainer/SubViewport/World/OverheadLamp"]
+transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, -0.82, 0)
+light_color = Color(1, 0.87, 0.64, 1)
+light_energy = 7.5
+shadow_enabled = true
+shadow_bias = 0.025
+spot_range = 3.2
+spot_attenuation = 1.1
+spot_angle = 44.0
+spot_angle_attenuation = 1.35
+
+[node name="BulbGlow" type="OmniLight3D" parent="PSXViewportContainer/SubViewport/World/OverheadLamp"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.78, 0)
+light_color = Color(1, 0.82, 0.5, 1)
+light_energy = 0.7
+omni_range = 0.75
+
+[node name="Desk" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("6_desk_model")]
+
+[node name="DeskCollider" type="StaticBody3D" parent="PSXViewportContainer/SubViewport/World"]
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PSXViewportContainer/SubViewport/World/DeskCollider"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.03, 0)
+shape = SubResource("BoxShape3D_desk")
+
+[node name="PlayerHand" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("7_hand")]
+transform = Transform3D(1.25, 0, 0, 0, 1.25, 0, 0, 0, 1.25, 0.04, 0.018, 0.27)
+
+[node name="EnemyHand" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("7_hand")]
+transform = Transform3D(-1.25, 0, 0, 0, 1.25, 0, 0, 0, -1.25, -0.04, 0.018, -0.27)
+is_enemy = true
+
+[node name="FingerJarRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("8_jar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.34, 0, 0.06)
+
+[node name="TableAnteFingers" type="Node3D" parent="PSXViewportContainer/SubViewport/World"]
+
+[node name="ImpactLight" type="OmniLight3D" parent="PSXViewportContainer/SubViewport/World"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.16, 0)
+light_color = Color(1, 0.82, 0.42, 1)
+light_energy = 0.0
+omni_range = 1.6
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="TopBar" type="HBoxContainer" parent="HUD"]
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 20.0
+offset_top = 14.0
+offset_right = -20.0
+offset_bottom = 44.0
+grow_horizontal = 2
+mouse_filter = 2
+theme = SubResource("Theme_minimal")
+
+[node name="RoundLabel" type="Label" parent="HUD/TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.88, 0.82, 0.74, 0.92)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.9)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 18
+text = "ROUND 1  •  BO3"
+
+[node name="ScoreLabel" type="Label" parent="HUD/TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.96, 0.92, 0.84, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.95)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 20
+text = "YOU ○ ○   VS   ○ ○ FOE"
+horizontal_alignment = 1
+
+[node name="JarLabel" type="Label" parent="HUD/TopBar"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.96, 0.88, 0.72, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.9)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 18
+text = "JAR 0 / 3  •  HAND 5/5"
+horizontal_alignment = 2
+
+[node name="CenterOverlay" type="VBoxContainer" parent="HUD"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -320.0
+offset_top = -120.0
+offset_right = 320.0
+offset_bottom = -20.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+alignment = 1
+
+[node name="CalloutLabel" type="Label" parent="HUD/CenterOverlay"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.9, 0.78, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.95)
+theme_override_constants/shadow_offset_x = 3
+theme_override_constants/shadow_offset_y = 3
+theme_override_font_sizes/font_size = 42
+text = "ROUND 1"
+horizontal_alignment = 1
+
+[node name="SubCalloutLabel" type="Label" parent="HUD/CenterOverlay"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.88, 0.84, 0.78, 0.9)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.95)
+theme_override_constants/shadow_offset_x = 2
+theme_override_constants/shadow_offset_y = 2
+theme_override_font_sizes/font_size = 17
+text = "BEST OF 3  •  ANTE 1  •  QUOTA 3"
+horizontal_alignment = 1
+
+[node name="BottomBar" type="CenterContainer" parent="HUD"]
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -78.0
+offset_bottom = -18.0
+grow_horizontal = 2
+grow_vertical = 0
+theme = SubResource("Theme_minimal")
+
+[node name="AnteActions" type="HBoxContainer" parent="HUD/BottomBar"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="AnteButton" type="Button" parent="HUD/BottomBar/AnteActions"]
+layout_mode = 2
+text = "[SPACE] ANTE 1 FINGER"
+
+[node name="RPSActions" type="HBoxContainer" parent="HUD/BottomBar"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 16
+alignment = 1
+
+[node name="RockButton" type="Button" parent="HUD/BottomBar/RPSActions"]
+layout_mode = 2
+text = "[1] ROCK"
+
+[node name="PaperButton" type="Button" parent="HUD/BottomBar/RPSActions"]
+layout_mode = 2
+text = "[2] PAPER"
+
+[node name="ScissorsButton" type="Button" parent="HUD/BottomBar/RPSActions"]
+layout_mode = 2
+text = "[3] SCISSORS"
+
+[node name="BetweenActions" type="HBoxContainer" parent="HUD/BottomBar"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 16
+alignment = 1
+
+[node name="ReattachButton" type="Button" parent="HUD/BottomBar/BetweenActions"]
+layout_mode = 2
+text = "[R] REATTACH FINGER (4/5)"
+
+[node name="ContinueButton" type="Button" parent="HUD/BottomBar/BetweenActions"]
+layout_mode = 2
+text = "[SPACE] ROUND 2 (ANTE 2)"
+
+[node name="GameOverActions" type="HBoxContainer" parent="HUD/BottomBar"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 16
+alignment = 1
+
+[node name="RestartButton" type="Button" parent="HUD/BottomBar/GameOverActions"]
+layout_mode = 2
+text = "[SPACE] PLAY AGAIN"

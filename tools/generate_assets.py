@@ -1,0 +1,1282 @@
+#!/usr/bin/env python3
+"""
+CHOPPING BLOCK — Low-Poly PSX 3D Model + UV Template Generator
+Generates all 5 Step 1 models (.glb + .obj) and clean, non-overlapping,
+labeled 1024x1024 UV layout PNG templates ready for ChatGPT texturing.
+
+Models:
+  1. desk           - Wooden tabletop + apron + 4 tapered legs
+  2. hand_modular   - Palm + 5 articulated fingers (Proximal + Distal) + 5 severed stumps
+  3. severed_finger - Standalone digit with fingernail + severed bone/flesh base
+  4. finger_jar     - Hollow 12-sided glass mason jar + separate metal screw lid
+  5. overhead_lamp  - Hanging cord + socket + industrial shade + wire cage + glowing bulb
+"""
+
+import json
+import math
+import os
+import struct
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+MODELS_DIR = ROOT_DIR / "assets" / "models"
+UV_DIR = ROOT_DIR / "assets" / "uv_templates"
+
+UV_SIZE = 1024
+
+
+# ---------------------------------------------------------------------------
+# Basic 3D Math Helpers
+# ---------------------------------------------------------------------------
+
+def v_sub(a, b):
+    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+
+def v_add(a, b):
+    return (a[0] + b[0], a[1] + b[1], a[2] + b[2])
+
+
+def v_cross(a, b):
+    return (
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    )
+
+
+def v_norm(v):
+    l = math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    if l < 1e-8:
+        return (0.0, 1.0, 0.0)
+    return (v[0] / l, v[1] / l, v[2] / l)
+
+
+def rot_x(p, rad):
+    c, s = math.cos(rad), math.sin(rad)
+    return (p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c)
+
+
+def rot_y(p, rad):
+    c, s = math.cos(rad), math.sin(rad)
+    return (p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c)
+
+
+def rot_z(p, rad):
+    c, s = math.cos(rad), math.sin(rad)
+    return (p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2])
+
+
+def euler_xyz_to_quat(rx: float, ry: float, rz: float) -> Tuple[float, float, float, float]:
+    cx, sx = math.cos(rx * 0.5), math.sin(rx * 0.5)
+    cy, sy = math.cos(ry * 0.5), math.sin(ry * 0.5)
+    cz, sz = math.cos(rz * 0.5), math.sin(rz * 0.5)
+    # ZYX / XYZ composition matching standard glTF node rotation (x, y, z, w)
+    qx = sx * cy * cz + cx * sy * sz
+    qy = cx * sy * cz - sx * cy * sz
+    qz = cx * cy * sz + sx * sy * cz
+    qw = cx * cy * cz - sx * sy * sz
+    return (qx, qy, qz, qw)
+
+
+# ---------------------------------------------------------------------------
+# Mesh & UV Island Builder
+# ---------------------------------------------------------------------------
+
+class UVRegion:
+    """Stores a labeled UV region for generating crisp PNG templates."""
+    def __init__(self, label: str, rect: Tuple[float, float, float, float], color: Tuple[int, int, int]):
+        self.label = label
+        # (u0, v0, u1, v1) in standard top-left UV space (0..1)
+        self.rect = rect
+        self.color = color
+        self.tris: List[Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]] = []
+
+
+class MeshData:
+    """Flat-shaded PSX-friendly triangle mesh with explicit per-corner UVs."""
+    def __init__(self, name: str, material_index: int = 0):
+        self.name = name
+        self.material_index = material_index
+        self.positions: List[Tuple[float, float, float]] = []
+        self.normals: List[Tuple[float, float, float]] = []
+        self.uvs: List[Tuple[float, float]] = []
+        self.indices: List[int] = []
+
+    def add_tri(
+        self,
+        p0, p1, p2,
+        uv0, uv1, uv2,
+        uv_region: Optional[UVRegion] = None,
+        flip: bool = False,
+    ):
+        if flip:
+            p1, p2 = p2, p1
+            uv1, uv2 = uv2, uv1
+        n = v_norm(v_cross(v_sub(p1, p0), v_sub(p2, p0)))
+        base = len(self.positions)
+        self.positions.extend([p0, p1, p2])
+        self.normals.extend([n, n, n])
+        self.uvs.extend([uv0, uv1, uv2])
+        self.indices.extend([base, base + 1, base + 2])
+        if uv_region is not None:
+            uv_region.tris.append((uv0, uv1, uv2))
+
+    def add_quad(
+        self,
+        p0, p1, p2, p3,
+        uv0, uv1, uv2, uv3,
+        uv_region: Optional[UVRegion] = None,
+        flip: bool = False,
+    ):
+        # Counter-clockwise quad p0 -> p1 -> p2 -> p3
+        self.add_tri(p0, p1, p2, uv0, uv1, uv2, uv_region=uv_region, flip=flip)
+        self.add_tri(p0, p2, p3, uv0, uv2, uv3, uv_region=uv_region, flip=flip)
+
+
+class SceneNode:
+    def __init__(
+        self,
+        name: str,
+        mesh: Optional[MeshData] = None,
+        translation: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        rotation_euler: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        scale: Tuple[float, float, float] = (1.0, 1.0, 1.0),
+    ):
+        self.name = name
+        self.mesh = mesh
+        self.translation = translation
+        self.rotation_euler = rotation_euler
+        self.scale = scale
+        self.children: List["SceneNode"] = []
+
+    def add_child(self, child: "SceneNode") -> "SceneNode":
+        self.children.append(child)
+        return child
+
+
+def rect_uv(rect: Tuple[float, float, float, float], u: float, v: float) -> Tuple[float, float]:
+    u0, v0, u1, v1 = rect
+    return (u0 + (u1 - u0) * u, v0 + (v1 - v0) * v)
+
+
+def add_tapered_box(
+    mesh: MeshData,
+    x0_bot: float, x1_bot: float, z0_bot: float, z1_bot: float, y_bot: float,
+    x0_top: float, x1_top: float, z0_top: float, z1_top: float, y_top: float,
+    face_rects: Dict[str, Tuple[Tuple[float, float, float, float], Optional[UVRegion]]],
+    skip_faces: Optional[set] = None,
+):
+    """Adds a clean 6-sided tapered box with explicit per-face UV rectangles."""
+    skip = skip_faces or set()
+    # Bottom corners (y_bot):
+    b00 = (x0_bot, y_bot, z0_bot)  # -X, -Z
+    b10 = (x1_bot, y_bot, z0_bot)  # +X, -Z
+    b11 = (x1_bot, y_bot, z1_bot)  # +X, +Z
+    b01 = (x0_bot, y_bot, z1_bot)  # -X, +Z
+    # Top corners (y_top):
+    t00 = (x0_top, y_top, z0_top)
+    t10 = (x1_top, y_top, z0_top)
+    t11 = (x1_top, y_top, z1_top)
+    t01 = (x0_top, y_top, z1_top)
+
+    def _emit(key, p0, p1, p2, p3):
+        if key in skip or key not in face_rects:
+            return
+        rect, reg = face_rects[key]
+        mesh.add_quad(
+            p0, p1, p2, p3,
+            rect_uv(rect, 0.0, 0.0),
+            rect_uv(rect, 1.0, 0.0),
+            rect_uv(rect, 1.0, 1.0),
+            rect_uv(rect, 0.0, 1.0),
+            uv_region=reg,
+        )
+
+    # Top (+Y): CCW looking from +Y
+    _emit("top", t00, t01, t11, t10)
+    # Bottom (-Y): CCW looking from -Y
+    _emit("bottom", b01, b00, b10, b11)
+    # Front (+Z): CCW looking from +Z
+    _emit("front", t01, b01, b11, t11)
+    # Back (-Z): CCW looking from -Z
+    _emit("back", t10, b10, b00, t00)
+    # Right (+X): CCW looking from +X
+    _emit("right", t11, b11, b10, t10)
+    # Left (-X): CCW looking from -X
+    _emit("left", t00, b00, b01, t01)
+
+
+def add_box(
+    mesh: MeshData,
+    cx: float, cy: float, cz: float,
+    sx: float, sy: float, sz: float,
+    face_rects: Dict[str, Tuple[Tuple[float, float, float, float], Optional[UVRegion]]],
+    skip_faces: Optional[set] = None,
+):
+    hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+    add_tapered_box(
+        mesh,
+        cx - hx, cx + hx, cz - hz, cz + hz, cy - hy,
+        cx - hx, cx + hx, cz - hz, cz + hz, cy + hy,
+        face_rects=face_rects,
+        skip_faces=skip_faces,
+    )
+
+
+def add_z_tube(
+    mesh: MeshData,
+    rings: List[Tuple[float, float, float, float]],  # (z, rx, ry, y_offset)
+    sides: int,
+    side_rect: Tuple[float, float, float, float],
+    side_reg: UVRegion,
+    cap_start_rect: Optional[Tuple[float, float, float, float]] = None,
+    cap_start_reg: Optional[UVRegion] = None,
+    cap_end_rect: Optional[Tuple[float, float, float, float]] = None,
+    cap_end_reg: Optional[UVRegion] = None,
+):
+    """Creates a multi-ring tube oriented along -Z (ideal for fingers!)."""
+    ring_verts = []
+    for (z, rx, ry, yoff) in rings:
+        pts = []
+        for i in range(sides):
+            # Start from bottom (-Y) so UV seam is cleanly hidden underneath the finger!
+            ang = -math.pi * 0.5 + (2.0 * math.pi * i) / sides
+            x = math.cos(ang) * rx
+            y = math.sin(ang) * ry + yoff
+            pts.append((x, y, z))
+        ring_verts.append(pts)
+
+    n_rings = len(rings)
+    for r in range(n_rings - 1):
+        v0 = r / (n_rings - 1)
+        v1 = (r + 1) / (n_rings - 1)
+        for i in range(sides):
+            ni = (i + 1) % sides
+            u0 = i / sides
+            u1 = (i + 1) / sides
+            p00 = ring_verts[r][i]
+            p10 = ring_verts[r][ni]
+            p11 = ring_verts[r + 1][ni]
+            p01 = ring_verts[r + 1][i]
+            # Outward normal when rings progress toward -Z:
+            mesh.add_quad(
+                p00, p01, p11, p10,
+                rect_uv(side_rect, u0, v0),
+                rect_uv(side_rect, u0, v1),
+                rect_uv(side_rect, u1, v1),
+                rect_uv(side_rect, u1, v0),
+                uv_region=side_reg,
+            )
+
+    # Start cap (+Z facing)
+    if cap_start_rect is not None:
+        z0, _, _, yoff0 = rings[0]
+        center = (0.0, yoff0, z0)
+        c_uv = rect_uv(cap_start_rect, 0.5, 0.5)
+        for i in range(sides):
+            ni = (i + 1) % sides
+            a0 = -math.pi * 0.5 + (2.0 * math.pi * i) / sides
+            a1 = -math.pi * 0.5 + (2.0 * math.pi * ni) / sides
+            uv0 = rect_uv(cap_start_rect, 0.5 + 0.45 * math.cos(a0), 0.5 + 0.45 * math.sin(a0))
+            uv1 = rect_uv(cap_start_rect, 0.5 + 0.45 * math.cos(a1), 0.5 + 0.45 * math.sin(a1))
+            mesh.add_tri(
+                center, ring_verts[0][i], ring_verts[0][ni],
+                c_uv, uv0, uv1,
+                uv_region=cap_start_reg,
+            )
+
+    # End cap (-Z facing)
+    if cap_end_rect is not None:
+        z1, _, _, yoff1 = rings[-1]
+        center = (0.0, yoff1, z1)
+        c_uv = rect_uv(cap_end_rect, 0.5, 0.5)
+        for i in range(sides):
+            ni = (i + 1) % sides
+            a0 = -math.pi * 0.5 + (2.0 * math.pi * i) / sides
+            a1 = -math.pi * 0.5 + (2.0 * math.pi * ni) / sides
+            uv0 = rect_uv(cap_end_rect, 0.5 + 0.45 * math.cos(a0), 0.5 + 0.45 * math.sin(a0))
+            uv1 = rect_uv(cap_end_rect, 0.5 + 0.45 * math.cos(a1), 0.5 + 0.45 * math.sin(a1))
+            mesh.add_tri(
+                center, ring_verts[-1][ni], ring_verts[-1][i],
+                c_uv, uv1, uv0,
+                uv_region=cap_end_reg,
+            )
+
+
+def add_y_lathe(
+    mesh: MeshData,
+    profile: List[Tuple[float, float]],  # (radius, y)
+    sides: int,
+    rect: Tuple[float, float, float, float],
+    reg: UVRegion,
+    flip_normals: bool = False,
+):
+    """Lathes a (radius, y) profile around the Y axis with clean cylindrical UVs."""
+    ring_verts = []
+    for (rad, y) in profile:
+        pts = []
+        for i in range(sides):
+            ang = (2.0 * math.pi * i) / sides
+            pts.append((math.cos(ang) * rad, y, math.sin(ang) * rad))
+        ring_verts.append(pts)
+
+    # Compute cumulative arc length for distortion-free V coordinates
+    arc = [0.0]
+    for r in range(len(profile) - 1):
+        dr = profile[r + 1][0] - profile[r][0]
+        dy = profile[r + 1][1] - profile[r][1]
+        arc.append(arc[-1] + math.hypot(dr, dy))
+    total_arc = max(arc[-1], 1e-6)
+
+    for r in range(len(profile) - 1):
+        v0 = arc[r] / total_arc
+        v1 = arc[r + 1] / total_arc
+        for i in range(sides):
+            ni = (i + 1) % sides
+            u0 = i / sides
+            u1 = (i + 1) / sides
+            p00 = ring_verts[r][i]
+            p10 = ring_verts[r][ni]
+            p11 = ring_verts[r + 1][ni]
+            p01 = ring_verts[r + 1][i]
+            mesh.add_quad(
+                p00, p01, p11, p10,
+                rect_uv(rect, u0, v0),
+                rect_uv(rect, u0, v1),
+                rect_uv(rect, u1, v1),
+                rect_uv(rect, u1, v0),
+                uv_region=reg,
+                flip=flip_normals,
+            )
+
+
+def add_y_disk(
+    mesh: MeshData,
+    y: float,
+    radius: float,
+    sides: int,
+    rect: Tuple[float, float, float, float],
+    reg: UVRegion,
+    face_up: bool = True,
+):
+    center = (0.0, y, 0.0)
+    c_uv = rect_uv(rect, 0.5, 0.5)
+    pts = []
+    uvs = []
+    for i in range(sides):
+        ang = (2.0 * math.pi * i) / sides
+        pts.append((math.cos(ang) * radius, y, math.sin(ang) * radius))
+        uvs.append(rect_uv(rect, 0.5 + 0.46 * math.cos(ang), 0.5 + 0.46 * math.sin(ang)))
+    for i in range(sides):
+        ni = (i + 1) % sides
+        if face_up:
+            mesh.add_tri(center, pts[ni], pts[i], c_uv, uvs[ni], uvs[i], uv_region=reg)
+        else:
+            mesh.add_tri(center, pts[i], pts[ni], c_uv, uvs[i], uvs[ni], uv_region=reg)
+
+
+# ---------------------------------------------------------------------------
+# MODEL 1: DESK
+# ---------------------------------------------------------------------------
+
+def build_desk():
+    regions: List[UVRegion] = []
+
+    def reg(label, rect, color):
+        r = UVRegion(label, rect, color)
+        regions.append(r)
+        return rect, r
+
+    r_top = reg("TABLETOP TOP", (0.03, 0.03, 0.97, 0.52), (120, 82, 56))
+    r_edge_fb = reg("TABLETOP FRONT / BACK EDGE", (0.03, 0.55, 0.60, 0.63), (95, 65, 44))
+    r_edge_lr = reg("TABLETOP LEFT / RIGHT EDGE", (0.63, 0.55, 0.97, 0.63), (88, 60, 40))
+    r_apron_fb = reg("APRON FRONT / BACK", (0.03, 0.66, 0.58, 0.76), (78, 52, 36))
+    r_apron_lr = reg("APRON SIDES", (0.61, 0.66, 0.97, 0.76), (72, 48, 34))
+    r_legs = reg("TABLE LEGS (4X)", (0.03, 0.79, 0.62, 0.97), (68, 46, 32))
+    r_under = reg("UNDERSIDE", (0.65, 0.79, 0.97, 0.97), (52, 36, 26))
+
+    # Split 4 legs cleanly inside r_legs so zero overlap!
+    leg_rects = []
+    lx0, ly0, lx1, ly1 = r_legs[0]
+    lw = (lx1 - lx0) / 4.0
+    for i in range(4):
+        pad = 0.006
+        leg_rects.append(((lx0 + i * lw + pad, ly0 + pad, lx0 + (i + 1) * lw - pad, ly1 - pad), r_legs[1]))
+
+    # Tabletop slab: 1.60m wide, 0.96m deep, 0.06m thick (top at Y = 0.0)
+    m_top = MeshData("Tabletop", material_index=0)
+    add_box(
+        m_top, 0.0, -0.03, 0.0, 1.60, 0.06, 0.96,
+        face_rects={
+            "top": r_top,
+            "bottom": r_under,
+            "front": ((0.03, 0.55, 0.31, 0.63), r_edge_fb[1]),
+            "back": ((0.32, 0.55, 0.60, 0.63), r_edge_fb[1]),
+            "left": ((0.63, 0.55, 0.795, 0.63), r_edge_lr[1]),
+            "right": ((0.805, 0.55, 0.97, 0.63), r_edge_lr[1]),
+        },
+    )
+
+    # Apron rails under tabletop
+    m_apron = MeshData("Aprons", material_index=0)
+    ap_f = ((0.03, 0.66, 0.30, 0.76), r_apron_fb[1])
+    ap_b = ((0.31, 0.66, 0.58, 0.76), r_apron_fb[1])
+    ap_l = ((0.61, 0.66, 0.785, 0.76), r_apron_lr[1])
+    ap_r = ((0.795, 0.66, 0.97, 0.76), r_apron_lr[1])
+
+    # Front & back aprons
+    add_box(m_apron, 0.0, -0.105, 0.41, 1.44, 0.09, 0.03, {"front": ap_f, "back": ap_f, "bottom": r_under}, skip_faces={"top", "left", "right"})
+    add_box(m_apron, 0.0, -0.105, -0.41, 1.44, 0.09, 0.03, {"front": ap_b, "back": ap_b, "bottom": r_under}, skip_faces={"top", "left", "right"})
+    # Left & right aprons
+    add_box(m_apron, -0.71, -0.105, 0.0, 0.03, 0.09, 0.80, {"left": ap_l, "right": ap_l, "bottom": r_under}, skip_faces={"top", "front", "back"})
+    add_box(m_apron, 0.71, -0.105, 0.0, 0.03, 0.09, 0.80, {"left": ap_r, "right": ap_r, "bottom": r_under}, skip_faces={"top", "front", "back"})
+
+    # 4 tapered wooden legs (Y from -0.78 to -0.06)
+    m_legs = MeshData("Legs", material_index=0)
+    leg_coords = [(-0.71, 0.40), (0.71, 0.40), (-0.71, -0.40), (0.71, -0.40)]
+    for idx, (lx, lz) in enumerate(leg_coords):
+        lr_rect, lr_reg = leg_rects[idx]
+        u0, v0, u1, v1 = lr_rect
+        du = (u1 - u0) / 4.0
+        add_tapered_box(
+            m_legs,
+            lx - 0.032, lx + 0.032, lz - 0.032, lz + 0.032, -0.78,
+            lx - 0.044, lx + 0.044, lz - 0.044, lz + 0.044, -0.06,
+            face_rects={
+                "front": ((u0, v0, u0 + du, v1), lr_reg),
+                "right": ((u0 + du, v0, u0 + 2 * du, v1), lr_reg),
+                "back": ((u0 + 2 * du, v0, u0 + 3 * du, v1), lr_reg),
+                "left": ((u0 + 3 * du, v0, u1, v1), lr_reg),
+                "bottom": r_under,
+            },
+            skip_faces={"top"},
+        )
+
+    root = SceneNode("Desk")
+    root.add_child(SceneNode("Tabletop", m_top))
+    root.add_child(SceneNode("Aprons", m_apron))
+    root.add_child(SceneNode("Legs", m_legs))
+
+    materials = [
+        {"name": "DeskWood", "baseColorFactor": [0.36, 0.24, 0.16, 1.0], "roughnessFactor": 0.88, "metallicFactor": 0.0}
+    ]
+    return root, materials, regions
+
+
+# ---------------------------------------------------------------------------
+# MODEL 2: HAND_MODULAR (Palm + 5 Articulated Fingers + 5 Stumps)
+# ---------------------------------------------------------------------------
+
+def build_hand_modular():
+    regions: List[UVRegion] = []
+
+    def reg(label, rect, color):
+        r = UVRegion(label, rect, color)
+        regions.append(r)
+        return rect, r
+
+    # Clean, spacious non-overlapping layout for ChatGPT skin/nail/stump painting
+    r_palm_top = reg("PALM BACK (TOP)", (0.03, 0.03, 0.35, 0.34), (210, 168, 142))
+    r_palm_bot = reg("PALM UNDERSIDE", (0.38, 0.03, 0.70, 0.34), (222, 178, 152))
+    r_wrist = reg("WRIST / FOREARM", (0.73, 0.03, 0.97, 0.34), (186, 146, 124))
+    r_palm_sides = reg("PALM SIDES & KNUCKLES", (0.03, 0.37, 0.97, 0.46), (195, 154, 130))
+
+    # 5 finger strips across the middle (each cleanly split into Proximal + Distal!)
+    finger_specs = [
+        # name, uv_x0, uv_x1, knuckle_pos (x,y,z), rot_y_rad, l_prox, l_dist, rad, color
+        ("Thumb",  0.03, 0.20, (-0.052, -0.005, -0.012),  0.62, 0.036, 0.030, 0.0135, (214, 170, 144)),
+        ("Index",  0.22, 0.39, (-0.034,  0.002, -0.056),  0.06, 0.044, 0.038, 0.0115, (206, 162, 136)),
+        ("Middle", 0.41, 0.58, (-0.010,  0.004, -0.059),  0.00, 0.048, 0.042, 0.0118, (212, 166, 140)),
+        ("Ring",   0.60, 0.77, ( 0.015,  0.002, -0.056), -0.04, 0.044, 0.038, 0.0110, (204, 160, 134)),
+        ("Pinky",  0.79, 0.97, ( 0.037, -0.002, -0.049), -0.10, 0.035, 0.030, 0.0096, (198, 154, 128)),
+    ]
+
+    r_nails = reg("FINGERNAILS (5X)", (0.03, 0.84, 0.50, 0.97), (235, 214, 200))
+    r_stumps = reg("SEVERED STUMPS (5X)", (0.53, 0.84, 0.97, 0.97), (145, 42, 46))
+
+    # Palm mesh (wrist at +Z, knuckles at -Z, palm down -Y, back of hand +Y)
+    m_palm = MeshData("Palm", material_index=0)
+    ps_u0, ps_v0, ps_u1, ps_v1 = r_palm_sides[0]
+    ps_dw = (ps_u1 - ps_u0) / 4.0
+
+    # Main palm block (tapered slightly narrower at wrist)
+    add_tapered_box(
+        m_palm,
+        -0.044, 0.044, -0.056, 0.048, -0.016,
+        -0.048, 0.048, -0.058, 0.046,  0.018,
+        face_rects={
+            "top": r_palm_top,
+            "bottom": r_palm_bot,
+            "back": ((ps_u0, ps_v0, ps_u0 + ps_dw, ps_v1), r_palm_sides[1]),
+            "left": ((ps_u0 + ps_dw, ps_v0, ps_u0 + 2 * ps_dw, ps_v1), r_palm_sides[1]),
+            "right": ((ps_u0 + 2 * ps_dw, ps_v0, ps_u0 + 3 * ps_dw, ps_v1), r_palm_sides[1]),
+            "front": ((ps_u0 + 3 * ps_dw, ps_v0, ps_u1, ps_v1), r_palm_sides[1]),
+        },
+    )
+
+    # Short forearm/wrist cuff extending toward +Z (from 0.046 to 0.145)
+    wu0, wv0, wu1, wv1 = r_wrist[0]
+    add_z_tube(
+        m_palm,
+        rings=[
+            (0.145, 0.034, 0.022, 0.002),
+            (0.088, 0.036, 0.020, 0.001),
+            (0.045, 0.040, 0.017, 0.001),
+        ],
+        sides=8,
+        side_rect=(wu0, wv0, wu1, wv1 - 0.04),
+        side_reg=r_wrist[1],
+        cap_start_rect=(wu0 + 0.04, wv1 - 0.04, wu1 - 0.04, wv1),
+        cap_start_reg=r_wrist[1],
+    )
+
+    root = SceneNode("HandModular")
+    root.add_child(SceneNode("Palm", m_palm))
+
+    # Build 5 articulated fingers + 5 matching stump caps
+    n_u0, n_v0, n_u1, n_v1 = r_nails[0]
+    n_dw = (n_u1 - n_u0) / 5.0
+    s_u0, s_v0, s_u1, s_v1 = r_stumps[0]
+    s_dw = (s_u1 - s_u0) / 5.0
+
+    for idx, (fname, ux0, ux1, kpos, ry, lp, ld, rad, fcol) in enumerate(finger_specs):
+        f_rect = (ux0, 0.49, ux1, 0.81)
+        f_reg = UVRegion(fname.upper(), f_rect, fcol)
+        regions.append(f_reg)
+
+        # Split finger UV cleanly vertically: Proximal, Distal, and Fingertip Cap (zero overlap)
+        prox_rect = (ux0, 0.49, ux1, 0.635)
+        dist_rect = (ux0, 0.642, ux1, 0.758)
+        tip_rect = (ux0 + 0.015, 0.764, ux1 - 0.015, 0.81)
+
+        nail_rect = (n_u0 + idx * n_dw + 0.006, n_v0 + 0.01, n_u0 + (idx + 1) * n_dw - 0.006, n_v1 - 0.01)
+        stump_side_rect = (s_u0 + idx * s_dw + 0.005, s_v0 + 0.008, s_u0 + (idx + 1) * s_dw - 0.005, s_v0 + 0.058)
+        stump_cap_rect = (s_u0 + idx * s_dw + 0.005, s_v0 + 0.064, s_u0 + (idx + 1) * s_dw - 0.005, s_v1 - 0.008)
+
+        # Finger root node sits right at the knuckle socket!
+        finger_node = SceneNode(f"Finger_{fname}", translation=kpos, rotation_euler=(0.0, ry, 0.0))
+
+        # Proximal segment (0 to -lp along local -Z)
+        m_prox = MeshData(f"Proximal_{fname}", material_index=0)
+        add_z_tube(
+            m_prox,
+            rings=[
+                (0.004, rad * 1.06, rad * 1.02, 0.0),
+                (-lp * 0.50, rad * 0.96, rad * 0.94, 0.0),
+                (-lp, rad * 0.98, rad * 0.94, 0.0),
+            ],
+            sides=6,
+            side_rect=prox_rect,
+            side_reg=f_reg,
+            cap_start_rect=None,
+            cap_end_rect=None,
+        )
+        finger_node.add_child(SceneNode(f"Proximal_{fname}", m_prox))
+
+        # Distal segment child node pivoted at middle joint (0, 0, -lp)
+        m_dist = MeshData(f"Distal_{fname}", material_index=0)
+        add_z_tube(
+            m_dist,
+            rings=[
+                (0.003, rad * 0.94, rad * 0.92, 0.0),
+                (-ld * 0.58, rad * 0.86, rad * 0.82, 0.0),
+                (-ld * 0.92, rad * 0.68, rad * 0.60, -rad * 0.05),
+                (-ld, rad * 0.36, rad * 0.30, -rad * 0.08),
+            ],
+            sides=6,
+            side_rect=dist_rect,
+            side_reg=f_reg,
+            cap_end_rect=tip_rect,
+            cap_end_reg=f_reg,
+        )
+
+        # Fingernail plate perched cleanly on top (+Y) of distal fingertip
+        nw = rad * 0.72
+        ny = rad * 0.76
+        nz_back = -ld * 0.56
+        nz_front = -ld * 0.92
+        m_dist.add_quad(
+            (-nw, ny, nz_front),
+            (-nw, ny + 0.001, nz_back),
+            ( nw, ny + 0.001, nz_back),
+            ( nw, ny, nz_front),
+            rect_uv(nail_rect, 0.0, 0.0),
+            rect_uv(nail_rect, 0.0, 1.0),
+            rect_uv(nail_rect, 1.0, 1.0),
+            rect_uv(nail_rect, 1.0, 0.0),
+            uv_region=r_nails[1],
+        )
+
+        dist_node = SceneNode(f"Distal_{fname}", m_dist, translation=(0.0, 0.0, -lp))
+        finger_node.add_child(dist_node)
+        root.add_child(finger_node)
+
+        # Severed Stump cap node right at the knuckle socket (shown when finger is gone!)
+        m_stump = MeshData(f"Stump_{fname}", material_index=1)
+        add_z_tube(
+            m_stump,
+            rings=[
+                (0.006, rad * 1.02, rad * 0.98, 0.0),
+                (-0.008, rad * 0.90, rad * 0.86, 0.0),
+            ],
+            sides=6,
+            side_rect=stump_side_rect,
+            side_reg=r_stumps[1],
+            cap_end_rect=stump_cap_rect,
+            cap_end_reg=r_stumps[1],
+        )
+        root.add_child(SceneNode(f"Stump_{fname}", m_stump, translation=kpos, rotation_euler=(0.0, ry, 0.0)))
+
+    materials = [
+        {"name": "HandSkin", "baseColorFactor": [0.76, 0.62, 0.54, 1.0], "roughnessFactor": 0.82, "metallicFactor": 0.0},
+        {"name": "SeveredStump", "baseColorFactor": [0.42, 0.08, 0.09, 1.0], "roughnessFactor": 0.45, "metallicFactor": 0.0},
+    ]
+    return root, materials, regions
+
+
+# ---------------------------------------------------------------------------
+# MODEL 3: SEVERED_FINGER
+# ---------------------------------------------------------------------------
+
+def build_severed_finger():
+    regions: List[UVRegion] = []
+
+    def reg(label, rect, color):
+        r = UVRegion(label, rect, color)
+        regions.append(r)
+        return rect, r
+
+    r_skin = reg("FINGER SKIN (WRAP)", (0.04, 0.04, 0.66, 0.96), (210, 165, 140))
+    r_nail = reg("FINGERNAIL", (0.70, 0.04, 0.96, 0.34), (235, 215, 200))
+    r_tip = reg("FINGERTIP", (0.70, 0.38, 0.96, 0.62), (195, 150, 128))
+    r_base = reg("SEVERED BASE (BONE/FLESH)", (0.70, 0.66, 0.96, 0.96), (160, 44, 48))
+
+    # Centered around origin (length 0.086m along Z, slight creepy natural arch)
+    m_finger = MeshData("SeveredFinger", material_index=0)
+    rings = [
+        ( 0.043, 0.0125, 0.0118,  0.000),  # Severed base (+Z)
+        ( 0.018, 0.0112, 0.0108,  0.002),  # Lower shaft
+        ( 0.002, 0.0120, 0.0112,  0.003),  # Knuckle bulge
+        (-0.022, 0.0102, 0.0096,  0.001),  # Upper shaft
+        (-0.038, 0.0086, 0.0074, -0.002),  # Tip taper
+        (-0.043, 0.0046, 0.0038, -0.003),  # Tip end (-Z)
+    ]
+    add_z_tube(
+        m_finger,
+        rings=rings,
+        sides=8,
+        side_rect=r_skin[0],
+        side_reg=r_skin[1],
+        cap_start_rect=r_base[0],
+        cap_start_reg=r_base[1],
+        cap_end_rect=r_tip[0],
+        cap_end_reg=r_tip[1],
+    )
+
+    # Distinct fingernail plate on dorsal tip
+    m_finger.add_quad(
+        (-0.0068, 0.0062, -0.039),
+        (-0.0076, 0.0096, -0.024),
+        ( 0.0076, 0.0096, -0.024),
+        ( 0.0068, 0.0062, -0.039),
+        rect_uv(r_nail[0], 0.0, 0.0),
+        rect_uv(r_nail[0], 0.0, 1.0),
+        rect_uv(r_nail[0], 1.0, 1.0),
+        rect_uv(r_nail[0], 1.0, 0.0),
+        uv_region=r_nail[1],
+    )
+
+    root = SceneNode("SeveredFinger", m_finger)
+    materials = [
+        {"name": "SeveredFingerSkin", "baseColorFactor": [0.74, 0.58, 0.50, 1.0], "roughnessFactor": 0.78, "metallicFactor": 0.0}
+    ]
+    return root, materials, regions
+
+
+# ---------------------------------------------------------------------------
+# MODEL 4: FINGER_JAR (Hollow Glass Mason Jar + Separate Metal Lid)
+# ---------------------------------------------------------------------------
+
+def build_finger_jar():
+    regions: List[UVRegion] = []
+
+    def reg(label, rect, color):
+        r = UVRegion(label, rect, color)
+        regions.append(r)
+        return rect, r
+
+    r_glass_outer = reg("JAR GLASS OUTER", (0.03, 0.03, 0.62, 0.50), (145, 190, 195))
+    r_glass_inner = reg("JAR GLASS INNER", (0.03, 0.53, 0.62, 0.80), (115, 155, 162))
+    r_glass_base = reg("JAR BASE", (0.03, 0.83, 0.30, 0.97), (100, 138, 145))
+    r_lid_top = reg("METAL LID TOP", (0.65, 0.03, 0.97, 0.44), (155, 140, 118))
+    r_lid_rim = reg("METAL LID RIM", (0.65, 0.47, 0.97, 0.72), (132, 116, 98))
+    r_lid_bot = reg("METAL LID UNDERSIDE", (0.65, 0.75, 0.97, 0.97), (105, 92, 78))
+
+    sides = 12
+
+    # Hollow Glass Mason Jar (Y=0 at desk bottom, height 0.205m, wide mouth radius 0.066m)
+    m_jar = MeshData("JarGlass", material_index=0)
+    outer_profile = [
+        (0.072, 0.000),
+        (0.084, 0.012),
+        (0.084, 0.145),
+        (0.068, 0.172),
+        (0.070, 0.180),  # Lip ridge
+        (0.068, 0.205),  # Mouth outer rim
+        (0.061, 0.205),  # Mouth top lip
+    ]
+    add_y_lathe(m_jar, outer_profile, sides=sides, rect=r_glass_outer[0], reg=r_glass_outer[1], flip_normals=True)
+
+    # Inner wall going down into the hollow jar
+    inner_profile = [
+        (0.061, 0.205),
+        (0.061, 0.172),
+        (0.075, 0.145),
+        (0.075, 0.014),
+        (0.066, 0.010),
+    ]
+    add_y_lathe(m_jar, inner_profile, sides=sides, rect=r_glass_inner[0], reg=r_glass_inner[1], flip_normals=True)
+
+    # Outer bottom disk (facing down) + Inner floor disk (facing up)
+    add_y_disk(m_jar, 0.000, 0.072, sides=sides, rect=(0.03, 0.83, 0.16, 0.97), reg=r_glass_base[1], face_up=False)
+    add_y_disk(m_jar, 0.010, 0.066, sides=sides, rect=(0.17, 0.83, 0.30, 0.97), reg=r_glass_base[1], face_up=True)
+
+    # Separate Metal Screw Lid (origin at lid bottom center, placed beside jar)
+    m_lid = MeshData("JarLid", material_index=1)
+    lid_profile = [
+        (0.071, 0.000),
+        (0.071, 0.022),
+        (0.067, 0.025),
+    ]
+    add_y_lathe(m_lid, lid_profile, sides=sides, rect=r_lid_rim[0], reg=r_lid_rim[1], flip_normals=True)
+    add_y_disk(m_lid, 0.025, 0.067, sides=sides, rect=r_lid_top[0], reg=r_lid_top[1], face_up=True)
+    add_y_disk(m_lid, 0.000, 0.071, sides=sides, rect=r_lid_bot[0], reg=r_lid_bot[1], face_up=False)
+
+    root = SceneNode("FingerJar")
+    root.add_child(SceneNode("Jar_Glass", m_jar))
+    # Place metal lid casually unscrewed right beside the jar on the desk
+    root.add_child(SceneNode("Jar_Lid", m_lid, translation=(0.165, 0.0, 0.035), rotation_euler=(0.0, 0.45, 0.0)))
+
+    materials = [
+        {"name": "JarGlass", "baseColorFactor": [0.76, 0.86, 0.84, 0.28], "roughnessFactor": 0.18, "metallicFactor": 0.05, "alphaMode": "BLEND"},
+        {"name": "JarLidMetal", "baseColorFactor": [0.46, 0.40, 0.32, 1.0], "roughnessFactor": 0.65, "metallicFactor": 0.72},
+    ]
+    return root, materials, regions
+
+
+# ---------------------------------------------------------------------------
+# MODEL 5: OVERHEAD_LAMP
+# ---------------------------------------------------------------------------
+
+def build_overhead_lamp():
+    regions: List[UVRegion] = []
+
+    def reg(label, rect, color):
+        r = UVRegion(label, rect, color)
+        regions.append(r)
+        return rect, r
+
+    r_shade_out = reg("LAMP SHADE OUTER", (0.03, 0.03, 0.64, 0.45), (68, 76, 72))
+    r_shade_in = reg("LAMP SHADE INNER", (0.03, 0.48, 0.64, 0.78), (196, 186, 162))
+    r_cord = reg("CORD & SOCKET", (0.67, 0.03, 0.97, 0.45), (56, 54, 58))
+    r_cage = reg("WIRE CAGE", (0.67, 0.48, 0.97, 0.78), (88, 82, 76))
+    r_bulb = reg("GLOWING BULB", (0.03, 0.81, 0.97, 0.97), (255, 224, 148))
+
+    # Origin (0, 0, 0) at top ceiling cord pivot so rotating root swings the lamp!
+    m_cord = MeshData("CordAndSocket", material_index=0)
+    add_y_lathe(
+        m_cord,
+        profile=[
+            (0.008,  0.000),
+            (0.008, -0.580),
+            (0.036, -0.585),
+            (0.042, -0.650),
+        ],
+        sides=8,
+        rect=r_cord[0],
+        reg=r_cord[1],
+        flip_normals=False,
+    )
+
+    # Industrial enamel shade (outer + inner surface)
+    m_shade = MeshData("Shade", material_index=0)
+    add_y_lathe(
+        m_shade,
+        profile=[
+            (0.042, -0.640),
+            (0.115, -0.680),
+            (0.215, -0.785),
+            (0.222, -0.798),
+        ],
+        sides=12,
+        rect=r_shade_out[0],
+        reg=r_shade_out[1],
+        flip_normals=False,
+    )
+    add_y_lathe(
+        m_shade,
+        profile=[
+            (0.222, -0.798),
+            (0.208, -0.785),
+            (0.108, -0.685),
+            (0.038, -0.650),
+        ],
+        sides=12,
+        rect=r_shade_in[0],
+        reg=r_shade_in[1],
+        flip_normals=False,
+    )
+
+    # Protective wire cage (4 vertical curved struts + bottom ring)
+    m_cage = MeshData("WireCage", material_index=0)
+    c_u0, c_v0, c_u1, c_v1 = r_cage[0]
+    for s_idx in range(4):
+        ang = (math.pi * 0.5) * s_idx + math.pi * 0.25
+        ca, sa = math.cos(ang), math.sin(ang)
+        # 2-segment chunky rib from shade rim to bottom cage ring
+        pts_rib = [
+            (ca * 0.175, -0.785, sa * 0.175),
+            (ca * 0.125, -0.885, sa * 0.125),
+            (ca * 0.045, -0.925, sa * 0.045),
+        ]
+        # Tangent vector perpendicular to rib radial
+        tx, tz = -sa * 0.0055, ca * 0.0055
+        su0 = c_u0 + (c_u1 - c_u0) * (s_idx / 5.0)
+        su1 = c_u0 + (c_u1 - c_u0) * ((s_idx + 0.85) / 5.0)
+        for seg in range(len(pts_rib) - 1):
+            a, b = pts_rib[seg], pts_rib[seg + 1]
+            # 2 crossed quads forming a visible low-poly wire bar from every angle
+            p0 = (a[0] - tx, a[1], a[2] - tz)
+            p1 = (a[0] + tx, a[1], a[2] + tz)
+            p2 = (b[0] + tx, b[1], b[2] + tz)
+            p3 = (b[0] - tx, b[1], b[2] - tz)
+            m_cage.add_quad(
+                p0, p1, p2, p3,
+                rect_uv((su0, c_v0, su1, c_v1), 0.0, seg * 0.5),
+                rect_uv((su0, c_v0, su1, c_v1), 1.0, seg * 0.5),
+                rect_uv((su0, c_v0, su1, c_v1), 1.0, (seg + 1) * 0.5),
+                rect_uv((su0, c_v0, su1, c_v1), 0.0, (seg + 1) * 0.5),
+                uv_region=r_cage[1],
+            )
+            m_cage.add_quad(
+                p0, p3, p2, p1,
+                rect_uv((su0, c_v0, su1, c_v1), 0.0, seg * 0.5),
+                rect_uv((su0, c_v0, su1, c_v1), 0.0, (seg + 1) * 0.5),
+                rect_uv((su0, c_v0, su1, c_v1), 1.0, (seg + 1) * 0.5),
+                rect_uv((su0, c_v0, su1, c_v1), 1.0, seg * 0.5),
+                uv_region=r_cage[1],
+            )
+
+    # Bottom cage ring
+    ring_rect = (c_u0 + (c_u1 - c_u0) * 0.82, c_v0, c_u1, c_v1)
+    add_y_lathe(
+        m_cage,
+        profile=[(0.128, -0.880), (0.128, -0.892), (0.118, -0.892), (0.118, -0.880)],
+        sides=12,
+        rect=ring_rect,
+        reg=r_cage[1],
+        flip_normals=False,
+    )
+
+    # Glowing Bulb
+    m_bulb = MeshData("Bulb", material_index=1)
+    add_y_lathe(
+        m_bulb,
+        profile=[
+            (0.022, -0.665),
+            (0.038, -0.715),
+            (0.046, -0.765),
+            (0.038, -0.810),
+            (0.015, -0.835),
+            (0.001, -0.840),
+        ],
+        sides=10,
+        rect=r_bulb[0],
+        reg=r_bulb[1],
+        flip_normals=False,
+    )
+
+    root = SceneNode("OverheadLamp")
+    root.add_child(SceneNode("CordAndSocket", m_cord))
+    root.add_child(SceneNode("Shade", m_shade))
+    root.add_child(SceneNode("WireCage", m_cage))
+    root.add_child(SceneNode("Bulb", m_bulb))
+
+    materials = [
+        {"name": "LampMetal", "baseColorFactor": [0.22, 0.24, 0.22, 1.0], "roughnessFactor": 0.62, "metallicFactor": 0.55},
+        {"name": "LampBulb", "baseColorFactor": [1.0, 0.90, 0.62, 1.0], "roughnessFactor": 0.2, "metallicFactor": 0.0, "emissiveFactor": [1.0, 0.84, 0.45]},
+    ]
+    return root, materials, regions
+
+
+# ---------------------------------------------------------------------------
+# GLB 2.0 Binary Exporter
+# ---------------------------------------------------------------------------
+
+def export_glb(root: SceneNode, materials: List[dict], out_path: Path):
+    nodes_json = []
+    meshes_json = []
+    accessors_json = []
+    buffer_views_json = []
+    bin_blob = bytearray()
+
+    def append_bytes(raw: bytes, target: Optional[int] = None) -> int:
+        # 4-byte align
+        while len(bin_blob) % 4 != 0:
+            bin_blob.append(0)
+        offset = len(bin_blob)
+        bin_blob.extend(raw)
+        bv = {
+            "buffer": 0,
+            "byteOffset": offset,
+            "byteLength": len(raw),
+        }
+        if target is not None:
+            bv["target"] = target
+        bv_idx = len(buffer_views_json)
+        buffer_views_json.append(bv)
+        return bv_idx
+
+    def add_mesh(m: MeshData) -> int:
+        # Positions
+        pos_bytes = bytearray()
+        min_p = [1e9, 1e9, 1e9]
+        max_p = [-1e9, -1e9, -1e9]
+        for (x, y, z) in m.positions:
+            pos_bytes.extend(struct.pack("<fff", x, y, z))
+            min_p[0] = min(min_p[0], x); max_p[0] = max(max_p[0], x)
+            min_p[1] = min(min_p[1], y); max_p[1] = max(max_p[1], y)
+            min_p[2] = min(min_p[2], z); max_p[2] = max(max_p[2], z)
+        pos_bv = append_bytes(bytes(pos_bytes), target=34962)
+        pos_acc = len(accessors_json)
+        accessors_json.append({
+            "bufferView": pos_bv,
+            "componentType": 5126,
+            "count": len(m.positions),
+            "type": "VEC3",
+            "min": [round(v, 6) for v in min_p],
+            "max": [round(v, 6) for v in max_p],
+        })
+
+        # Normals
+        nrm_bytes = bytearray()
+        for (x, y, z) in m.normals:
+            nrm_bytes.extend(struct.pack("<fff", x, y, z))
+        nrm_bv = append_bytes(bytes(nrm_bytes), target=34962)
+        nrm_acc = len(accessors_json)
+        accessors_json.append({
+            "bufferView": nrm_bv,
+            "componentType": 5126,
+            "count": len(m.normals),
+            "type": "VEC3",
+        })
+
+        # UVs (glTF TEXCOORD_0 uses top-left origin matching PNG templates!)
+        uv_bytes = bytearray()
+        for (u, v) in m.uvs:
+            uv_bytes.extend(struct.pack("<ff", u, v))
+        uv_bv = append_bytes(bytes(uv_bytes), target=34962)
+        uv_acc = len(accessors_json)
+        accessors_json.append({
+            "bufferView": uv_bv,
+            "componentType": 5126,
+            "count": len(m.uvs),
+            "type": "VEC2",
+        })
+
+        # Indices (uint16)
+        idx_bytes = bytearray()
+        for idx in m.indices:
+            idx_bytes.extend(struct.pack("<H", idx))
+        idx_bv = append_bytes(bytes(idx_bytes), target=34963)
+        idx_acc = len(accessors_json)
+        accessors_json.append({
+            "bufferView": idx_bv,
+            "componentType": 5123,
+            "count": len(m.indices),
+            "type": "SCALAR",
+        })
+
+        mesh_idx = len(meshes_json)
+        meshes_json.append({
+            "name": m.name,
+            "primitives": [
+                {
+                    "attributes": {
+                        "POSITION": pos_acc,
+                        "NORMAL": nrm_acc,
+                        "TEXCOORD_0": uv_acc,
+                    },
+                    "indices": idx_acc,
+                    "material": m.material_index,
+                }
+            ],
+        })
+        return mesh_idx
+
+    def visit(node: SceneNode) -> int:
+        idx = len(nodes_json)
+        entry = {"name": node.name}
+        nodes_json.append(entry)
+        if node.translation != (0.0, 0.0, 0.0):
+            entry["translation"] = [round(v, 6) for v in node.translation]
+        if node.rotation_euler != (0.0, 0.0, 0.0):
+            q = euler_xyz_to_quat(*node.rotation_euler)
+            entry["rotation"] = [round(v, 6) for v in q]
+        if node.scale != (1.0, 1.0, 1.0):
+            entry["scale"] = [round(v, 6) for v in node.scale]
+        if node.mesh is not None and len(node.mesh.positions) > 0:
+            entry["mesh"] = add_mesh(node.mesh)
+        if node.children:
+            entry["children"] = [visit(ch) for ch in node.children]
+        return idx
+
+    root_idx = visit(root)
+
+    gltf_materials = []
+    for mat in materials:
+        gm = {
+            "name": mat["name"],
+            "pbrMetallicRoughness": {
+                "baseColorFactor": mat.get("baseColorFactor", [0.8, 0.8, 0.8, 1.0]),
+                "roughnessFactor": mat.get("roughnessFactor", 0.85),
+                "metallicFactor": mat.get("metallicFactor", 0.0),
+            },
+            "doubleSided": True,
+        }
+        if "alphaMode" in mat:
+            gm["alphaMode"] = mat["alphaMode"]
+        if "emissiveFactor" in mat:
+            gm["emissiveFactor"] = mat["emissiveFactor"]
+        gltf_materials.append(gm)
+
+    # Pad binary buffer to 4-byte boundary
+    while len(bin_blob) % 4 != 0:
+        bin_blob.append(0)
+
+    gltf = {
+        "asset": {"version": "2.0", "generator": "Chopping Block PSX Asset Generator"},
+        "scene": 0,
+        "scenes": [{"name": root.name, "nodes": [root_idx]}],
+        "nodes": nodes_json,
+        "meshes": meshes_json,
+        "materials": gltf_materials,
+        "accessors": accessors_json,
+        "bufferViews": buffer_views_json,
+        "buffers": [{"byteLength": len(bin_blob)}],
+    }
+
+    json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    while len(json_bytes) % 4 != 0:
+        json_bytes += b" "
+
+    total_length = 12 + 8 + len(json_bytes) + 8 + len(bin_blob)
+    header = struct.pack("<III", 0x46546C67, 2, total_length)
+    json_chunk = struct.pack("<II", len(json_bytes), 0x4E4F534A) + json_bytes
+    bin_chunk = struct.pack("<II", len(bin_blob), 0x004E4942) + bytes(bin_blob)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "wb") as f:
+        f.write(header + json_chunk + bin_chunk)
+
+
+# ---------------------------------------------------------------------------
+# Wavefront OBJ Exporter (Rest Pose World Space)
+# ---------------------------------------------------------------------------
+
+def transform_point(p, translation, rot_euler, scale):
+    x, y, z = p[0] * scale[0], p[1] * scale[1], p[2] * scale[2]
+    q = rot_x((x, y, z), rot_euler[0])
+    q = rot_y(q, rot_euler[1])
+    q = rot_z(q, rot_euler[2])
+    return v_add(q, translation)
+
+
+def transform_normal(n, rot_euler):
+    q = rot_x(n, rot_euler[0])
+    q = rot_y(q, rot_euler[1])
+    q = rot_z(q, rot_euler[2])
+    return v_norm(q)
+
+
+def export_obj(root: SceneNode, out_path: Path):
+    lines = [
+        "# CHOPPING BLOCK - Low-Poly PSX Model",
+        f"# Root: {root.name}",
+    ]
+    v_offset = 1
+    vt_offset = 1
+    vn_offset = 1
+
+    def walk(node: SceneNode, parent_xforms: List[Tuple]):
+        nonlocal v_offset, vt_offset, vn_offset
+        chain = parent_xforms + [(node.translation, node.rotation_euler, node.scale)]
+        if node.mesh is not None and len(node.mesh.positions) > 0:
+            lines.append(f"o {node.name}")
+            for p in node.mesh.positions:
+                wp = p
+                for (t, r, s) in reversed(chain):
+                    wp = transform_point(wp, t, r, s)
+                lines.append(f"v {wp[0]:.6f} {wp[1]:.6f} {wp[2]:.6f}")
+            for (u, v) in node.mesh.uvs:
+                # OBJ V is bottom-up, whereas PNG/glTF V is top-down
+                lines.append(f"vt {u:.6f} {1.0 - v:.6f}")
+            for n in node.mesh.normals:
+                wn = n
+                for (_, r, _) in reversed(chain):
+                    wn = transform_normal(wn, r)
+                lines.append(f"vn {wn[0]:.6f} {wn[1]:.6f} {wn[2]:.6f}")
+            idxs = node.mesh.indices
+            for i in range(0, len(idxs), 3):
+                a, b, c = idxs[i], idxs[i + 1], idxs[i + 2]
+                lines.append(
+                    f"f {v_offset+a}/{vt_offset+a}/{vn_offset+a} "
+                    f"{v_offset+b}/{vt_offset+b}/{vn_offset+b} "
+                    f"{v_offset+c}/{vt_offset+c}/{vn_offset+c}"
+                )
+            v_offset += len(node.mesh.positions)
+            vt_offset += len(node.mesh.uvs)
+            vn_offset += len(node.mesh.normals)
+        for ch in node.children:
+            walk(ch, chain)
+
+    walk(root, [])
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Labeled UV Layout PNG Template Exporter (ChatGPT Texture Ready!)
+# ---------------------------------------------------------------------------
+
+def load_font(size: int):
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                return ImageFont.truetype(path, size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
+def export_uv_template(model_name: str, regions: List[UVRegion], out_path: Path):
+    img = Image.new("RGBA", (UV_SIZE, UV_SIZE), (22, 22, 26, 255))
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    # Subtle background grid for alignment reference
+    step = UV_SIZE // 16
+    for g in range(0, UV_SIZE + 1, step):
+        col = (44, 44, 52, 255) if (g % (step * 4) == 0) else (30, 30, 36, 255)
+        draw.line([(g, 0), (g, UV_SIZE)], fill=col, width=1)
+        draw.line([(0, g), (UV_SIZE, g)], fill=col, width=1)
+
+    # Pass 1: Filled UV islands + crisp bounding box + triangle wireframe
+    for reg in regions:
+        u0, v0, u1, v1 = reg.rect
+        x0, y0 = int(u0 * UV_SIZE), int(v0 * UV_SIZE)
+        x1, y1 = int(u1 * UV_SIZE), int(v1 * UV_SIZE)
+        r, g, b = reg.color
+
+        # Region backdrop tint
+        draw.rectangle([x0, y0, x1, y1], fill=(r, g, b, 55), outline=(r, g, b, 230), width=3)
+
+        # Draw actual UV triangles
+        for (uv0, uv1, uv2) in reg.tris:
+            p0 = (uv0[0] * UV_SIZE, uv0[1] * UV_SIZE)
+            p1 = (uv1[0] * UV_SIZE, uv1[1] * UV_SIZE)
+            p2 = (uv2[0] * UV_SIZE, uv2[1] * UV_SIZE)
+            draw.polygon([p0, p1, p2], fill=(r, g, b, 105), outline=(245, 245, 250, 210))
+
+    # Pass 2: Clean centered readable label pill inside each UV region
+    for reg in regions:
+        u0, v0, u1, v1 = reg.rect
+        x0, y0 = int(u0 * UV_SIZE), int(v0 * UV_SIZE)
+        x1, y1 = int(u1 * UV_SIZE), int(v1 * UV_SIZE)
+        rw = max(1, x1 - x0)
+        rh = max(1, y1 - y0)
+
+        # Pick font size that fits cleanly inside the island
+        font_size = min(26, max(12, int(min(rw * 0.14, rh * 0.32))))
+        font = load_font(font_size)
+        label = reg.label
+        bbox = draw.textbbox((0, 0), label, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        while (tw > rw - 12 or th > rh - 8) and font_size > 10:
+            font_size -= 2
+            font = load_font(font_size)
+            bbox = draw.textbbox((0, 0), label, font=font)
+            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+        cx = (x0 + x1) // 2
+        cy = (y0 + y1) // 2
+        pad_x, pad_y = 6, 4
+        draw.rectangle(
+            [cx - tw // 2 - pad_x, cy - th // 2 - pad_y, cx + tw // 2 + pad_x, cy + th // 2 + pad_y],
+            fill=(14, 14, 18, 210),
+            outline=(255, 255, 255, 180),
+            width=1,
+        )
+        draw.text((cx - tw // 2, cy - th // 2 - bbox[1]), label, fill=(255, 255, 255, 255), font=font)
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    img.convert("RGB").save(out_path, "PNG")
+
+
+# ---------------------------------------------------------------------------
+# Validation & Main
+# ---------------------------------------------------------------------------
+
+def validate_scene(name: str, root: SceneNode):
+    tri_count = 0
+    vert_count = 0
+
+    def check(node: SceneNode):
+        nonlocal tri_count, vert_count
+        if node.mesh is not None:
+            m = node.mesh
+            assert len(m.positions) == len(m.normals) == len(m.uvs), f"{name}/{node.name}: attribute length mismatch"
+            assert len(m.indices) % 3 == 0, f"{name}/{node.name}: non-triangle indices"
+            for p in m.positions:
+                assert all(math.isfinite(c) for c in p), f"{name}/{node.name}: non-finite vertex"
+            for (u, v) in m.uvs:
+                assert -0.001 <= u <= 1.001 and -0.001 <= v <= 1.001, f"{name}/{node.name}: UV out of [0,1]: {(u, v)}"
+            tri_count += len(m.indices) // 3
+            vert_count += len(m.positions)
+        for ch in node.children:
+            check(ch)
+
+    check(root)
+    print(f"  [OK] {name:16s} | verts: {vert_count:4d} | tris: {tri_count:4d}")
+
+
+def main():
+    builders = [
+        ("desk", build_desk),
+        ("hand_modular", build_hand_modular),
+        ("severed_finger", build_severed_finger),
+        ("finger_jar", build_finger_jar),
+        ("overhead_lamp", build_overhead_lamp),
+    ]
+
+    print("Generating CHOPPING BLOCK Step 1 PSX 3D Assets + UV Templates...")
+    for name, fn in builders:
+        root, materials, regions = fn()
+        validate_scene(name, root)
+        export_glb(root, materials, MODELS_DIR / f"{name}.glb")
+        export_obj(root, MODELS_DIR / f"{name}.obj")
+        export_uv_template(name, regions, UV_DIR / f"{name}_uv_template.png")
+
+    print("\nAll 5 models (.glb + .obj) and UV layout PNG templates generated cleanly!")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="14" fill="#120d0b"/>
+  <rect x="10" y="10" width="108" height="108" rx="8" fill="#1e1410" stroke="#785b42" stroke-width="4"/>
+  <!-- Overhead lamp glow -->
+  <ellipse cx="64" cy="46" rx="44" ry="26" fill="#ffbe55" opacity="0.16"/>
+  <!-- Low-poly chopping slab -->
+  <polygon points="22,86 106,86 98,104 30,104" fill="#4f3321" stroke="#22140d" stroke-width="3"/>
+  <!-- Stylized severed finger silhouette -->
+  <rect x="52" y="34" width="24" height="54" rx="10" fill="#d4a68c" stroke="#22140d" stroke-width="3"/>
+  <rect x="56" y="38" width="16" height="12" rx="4" fill="#edd6c8"/>
+  <ellipse cx="64" cy="88" rx="12" ry="5" fill="#9c2228"/>
+</svg>

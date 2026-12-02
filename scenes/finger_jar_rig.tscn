@@ -1,0 +1,22 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/finger_jar_rig.gd" id="1_script"]
+[ext_resource type="PackedScene" path="res://assets/models/finger_jar.glb" id="2_model"]
+
+[node name="FingerJarRig" type="Node3D"]
+script = ExtResource("1_script")
+
+[node name="JarModel" parent="." instance=ExtResource("2_model")]
+
+[node name="JarCollider" type="StaticBody3D" parent="."]
+
+[node name="DropPoint" type="Marker3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.30, 0)
+
+[node name="DroppedFingers" type="Node3D" parent="."]
+
+[node name="JarRimLight" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.05, 0.18, 0.08)
+light_color = Color(0.95, 0.88, 0.72, 1)
+light_energy = 0.45
+omni_range = 0.55

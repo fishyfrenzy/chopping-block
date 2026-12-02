@@ -1,0 +1,13 @@
+# Godot 4 cache & local editor files
+.godot/
+*.translation
+
+# Godot-specific ignores
+*.import
+export_presets.cfg
+
+# OS / Python
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
