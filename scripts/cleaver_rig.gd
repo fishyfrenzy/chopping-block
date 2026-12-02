@@ -5,7 +5,7 @@ extends Node3D
 @onready var grip_socket: Marker3D = $GripSocket
 
 # Tunable live via Dev Menu! Baked from user Dev Menu report
-@export var player_chop_yaw_deg: float = 20.0
+@export var player_chop_yaw_deg: float = 72.0
 @export var enemy_chop_yaw_deg: float = -102.0
 @export var hover_height: float = 0.145
 
@@ -26,7 +26,7 @@ func _ready() -> void:
 	_rest_rot = global_rotation
 	_target_pos = _rest_pos
 	_target_rot = _rest_rot
-	_materials = PSXMaterialHelper.apply_psx_materials(model_root, "cleaver", Color.WHITE, 0.10)
+	_materials = PSXMaterialHelper.apply_psx_materials(model_root, "cleaver", Color.WHITE, 0.0)
 
 
 func return_to_rest() -> void:

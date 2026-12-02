@@ -38,8 +38,8 @@ const WET_BREAK_GAINS_DB: Array[float] = [0.0, -1.5, 4.0, -0.5, 0.5, 2.5, 1.5, 4
 
 # Default: ONLY the 2 fleshy sounds enabled for finger selection
 var select_enabled: Array[bool] = [true, true, false, false, false]
-var ambience_volume_db: float = -13.0
-var sfx_trim_db: float = 0.0
+var ambience_volume_db: float = -10.0
+var sfx_trim_db: float = -4.5
 
 var _ambience_player: AudioStreamPlayer
 var _windup_player: AudioStreamPlayer

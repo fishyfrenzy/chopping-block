@@ -17,7 +17,7 @@ func _ready() -> void:
 		jar_model,
 		"finger_jar",
 		Color.WHITE,
-		0.10,
+		0.0,
 		"",
 		PackedStringArray(["Jar_Glass"])
 	)
@@ -135,7 +135,7 @@ func drop_finger(delay_sec: float = 0.0) -> void:
 
 	var body := SEVERED_FINGER_SCENE.instantiate() as RigidBody3D
 	fingers_container.add_child(body)
-	PSXMaterialHelper.apply_psx_materials(body, "severed_finger", Color(0.96, 0.92, 0.88, 1.0), 0.10)
+	PSXMaterialHelper.apply_psx_materials(body, "severed_finger", Color(0.96, 0.92, 0.88, 1.0), 0.0)
 
 	_drop_serial += 1
 	var ang := float(_drop_serial) * 2.39996

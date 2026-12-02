@@ -14,7 +14,7 @@ var _ang_z: float = 0.0
 
 
 func _ready() -> void:
-	PSXMaterialHelper.apply_psx_materials(self, "overhead_lamp", Color.WHITE, 0.10)
+	PSXMaterialHelper.apply_psx_materials(self, "overhead_lamp", Color.WHITE, 0.0)
 	_disable_self_shadows(self)
 	_build_volumetric_light_cone()
 
@@ -75,7 +75,7 @@ func _build_volumetric_light_cone() -> void:
 
 	_beam_mat = ShaderMaterial.new()
 	_beam_mat.shader = VOLUMETRIC_SHADER
-	_beam_mat.set_shader_parameter("beam_color", Color(1.0, 0.84, 0.54, 0.28))
+	_beam_mat.set_shader_parameter("beam_color", Color(1.0, 0.84, 0.54, 0.40))
 	_beam_mat.set_shader_parameter("edge_softness", 1.35)
 	_beam_mat.set_shader_parameter("dust_strength", 0.30)
 	beam_mi.material_override = _beam_mat

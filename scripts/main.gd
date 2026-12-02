@@ -96,12 +96,17 @@ var _callout_fade_tween: Tween = null
 var _active_cursor_mode: int = -1
 var _cursor_finger_tex: Texture2D = null
 var _cursor_cleaver_tex: Texture2D = null
+var _blood_splatter_holder: Node3D = null
 
 
 func _ready() -> void:
 	randomize()
-	PSXMaterialHelper.apply_psx_materials(desk_root, "desk", Color(0.96, 0.94, 0.90, 1.0), 0.10)
-	PSXMaterialHelper.apply_psx_materials(chopping_block, "chopping_block", Color.WHITE, 0.10)
+	PSXMaterialHelper.apply_psx_materials(desk_root, "desk", Color(0.96, 0.94, 0.90, 1.0), 0.0)
+	PSXMaterialHelper.apply_psx_materials(chopping_block, "chopping_block", Color.WHITE, 0.0)
+
+	_blood_splatter_holder = Node3D.new()
+	_blood_splatter_holder.name = "BloodSplatters"
+	world_root.add_child(_blood_splatter_holder)
 
 	ante_button.pressed.connect(_on_ante_pressed)
 	rock_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.ROCK))
@@ -272,6 +277,9 @@ func _start_new_run() -> void:
 	_round_cleared_flag = false
 
 	_clear_table_ante_meshes()
+	if _blood_splatter_holder != null:
+		for ch in _blood_splatter_holder.get_children():
+			ch.queue_free()
 	finger_jar.clear_jar()
 	cleaver_rig.return_to_rest()
 	audio.stop_chop_windup()
@@ -399,6 +407,13 @@ func _on_ante_pressed() -> void:
 			var res: Dictionary = player_left_hand.sever_specific_finger(chosen_name)
 			if res.get("severed", false):
 				spawn_from = res["world_pos"]
+				BloodFX.spawn_chop_spurt(
+					world_root,
+					spawn_from,
+					res.get("spurt_dir", Vector3(0.0, 0.2, -1.0)),
+					res.get("stump_node", null),
+					_blood_splatter_holder
+				)
 
 			camera_rig.add_trauma(0.75)
 			lamp_rig.add_impulse(1.25)
@@ -438,7 +453,7 @@ func _on_ante_pressed() -> void:
 func _spawn_table_ante_finger(from_world: Vector3, slot_index: int, total_slots: int) -> void:
 	var inst := SEVERED_FINGER_MODEL.instantiate() as Node3D
 	table_ante_holder.add_child(inst)
-	PSXMaterialHelper.apply_psx_materials(inst, "severed_finger", Color(0.95, 0.88, 0.84, 1.0), 0.10)
+	PSXMaterialHelper.apply_psx_materials(inst, "severed_finger", Color(0.95, 0.88, 0.84, 1.0), 0.0)
 
 	inst.global_position = from_world
 	inst.rotation = Vector3(randf_range(-0.3, 0.3), randf_range(0.0, TAU), randf_range(-0.2, 0.2))
@@ -607,6 +622,14 @@ func _on_confirm_player_chop() -> void:
 
 	var res: Dictionary = enemy_left_hand.sever_specific_finger(fname)
 	var sever_pos: Vector3 = res.get("world_pos", chop_pt)
+	if res.get("severed", false):
+		BloodFX.spawn_chop_spurt(
+			world_root,
+			sever_pos,
+			res.get("spurt_dir", Vector3(0.0, 0.2, 1.0)),
+			res.get("stump_node", null),
+			_blood_splatter_holder
+		)
 
 	camera_rig.add_trauma(0.82)
 	lamp_rig.add_impulse(1.4)
@@ -642,7 +665,7 @@ func _on_confirm_player_chop() -> void:
 func _launch_visual_finger_into_jar(from_world: Vector3) -> void:
 	var fly := SEVERED_FINGER_MODEL.instantiate() as Node3D
 	table_ante_holder.add_child(fly)
-	PSXMaterialHelper.apply_psx_materials(fly, "severed_finger", Color(0.95, 0.90, 0.86, 1.0), 0.10)
+	PSXMaterialHelper.apply_psx_materials(fly, "severed_finger", Color(0.95, 0.90, 0.86, 1.0), 0.0)
 	fly.scale = Vector3.ONE * 0.82
 	fly.global_position = from_world
 	var jar_mouth := finger_jar.drop_point.global_position

@@ -53,6 +53,9 @@ var _impulse_pos: Vector3 = Vector3.ZERO
 var _impulse_rot: Vector3 = Vector3.ZERO
 var _flash_amount: float = 0.0
 var _flash_color: Color = Color.WHITE
+var _idle_drum_cooldown: float = 2.5
+var _idle_drum_time: float = -1.0
+var _idle_drum_sequence: Array[String] = []
 
 
 func _ready() -> void:
@@ -62,6 +65,15 @@ func _ready() -> void:
 	_target_world_pos = _home_pos
 	_target_world_basis = _home_basis
 
+	# Stagger initial finger drum gestures so all 4 hands feel alive and independent
+	_idle_drum_cooldown = randf_range(1.6, 4.4)
+	if is_enemy and not is_left_hand:
+		_idle_drum_sequence = ["Pinky", "Ring", "Middle", "Index"]
+	elif not is_enemy and not is_left_hand:
+		_idle_drum_sequence = ["Index", "Middle", "Index"]
+	else:
+		_idle_drum_sequence = ["Index", "Middle", "Ring", "Pinky"]
+
 	var tex_key := "hand_enemy" if is_enemy else "hand_modular"
 	var fallback_key := "hand_modular" if is_enemy else ""
 	var has_custom_enemy_tex := is_enemy and PSXMaterialHelper.try_load_user_texture("hand_enemy") != null
@@ -70,7 +82,7 @@ func _ready() -> void:
 		model_root,
 		tex_key,
 		tint,
-		0.10,
+		0.0,
 		fallback_key
 	)
 
@@ -283,10 +295,17 @@ func sever_specific_finger(fname: String) -> Dictionary:
 	if snode != null:
 		snode.visible = true
 
+	var spurt_dir := (-global_transform.basis.z).normalized()
 	_impulse_pos += Vector3(0.0, 0.022, 0.028)
 	_impulse_rot += Vector3(deg_to_rad(8.0), 0.0, deg_to_rad(randf_range(-6.0, 6.0)))
 	trigger_flash(Color(0.96, 0.12, 0.12), 0.72)
-	return {"severed": true, "name": fname, "world_pos": world_pos}
+	return {
+		"severed": true,
+		"name": fname,
+		"world_pos": world_pos,
+		"stump_node": snode,
+		"spurt_dir": spurt_dir,
+	}
 
 
 func sever_next_finger() -> Dictionary:
@@ -457,13 +476,67 @@ func _process(delta: float) -> void:
 	_impulse_pos = _impulse_pos.lerp(Vector3.ZERO, impulse_decay)
 	_impulse_rot = _impulse_rot.lerp(Vector3.ZERO, impulse_decay)
 
-	var phase := (2.4 if is_enemy else 0.0) + (1.2 if is_left_hand else 0.0)
-	var hover_amp := 0.0012 if _current_pose == Pose.ON_BLOCK else 0.0042
-	var hover_y := sin(_time * 2.1 + phase) * hover_amp
-	var hover_roll := cos(_time * 1.35 + phase) * deg_to_rad(0.3 if _current_pose == Pose.ON_BLOCK else 1.3)
+	var phase := (2.6 if is_enemy else 0.0) + (1.35 if is_left_hand else 0.0)
+	var is_resting := (_current_pose == Pose.IDLE or _current_pose == Pose.REST_LEFT)
+	var is_on_block := (_current_pose == Pose.ON_BLOCK)
+	var missing := get_missing_count()
 
-	var desired_pos := _target_model_pos + _impulse_pos + Vector3(0.0, hover_y, 0.0)
-	var desired_rot := _target_model_rot + _impulse_rot + Vector3(0.0, 0.0, hover_roll)
+	# Advance periodic tabletop finger-drumming / nervous flexing wave when resting
+	if is_resting:
+		if _idle_drum_time >= 0.0:
+			_idle_drum_time += delta
+			var total_dur := float(_idle_drum_sequence.size()) * 0.125 + 0.34
+			if _idle_drum_time > total_dur:
+				_idle_drum_time = -1.0
+				_idle_drum_cooldown = randf_range(2.8, 5.4)
+		else:
+			_idle_drum_cooldown -= delta
+			if _idle_drum_cooldown <= 0.0:
+				_idle_drum_time = 0.0
+	else:
+		_idle_drum_time = -1.0
+
+	# Organic multi-harmonic breathing, weight shift, and nervous tremor when missing fingers
+	var breath_y := 0.0
+	var breath_x := 0.0
+	var breath_z := 0.0
+	var idle_pitch := 0.0
+	var idle_yaw := 0.0
+	var idle_roll := 0.0
+
+	if is_resting:
+		var speed := 1.45 if is_left_hand else 1.75
+		breath_y = (sin(_time * speed + phase) * 0.65 + sin(_time * speed * 2.13 + phase * 1.4) * 0.35) * (0.0042 if is_left_hand else 0.0062)
+		breath_x = sin(_time * 0.68 + phase * 1.7) * 0.0045
+		breath_z = cos(_time * 0.54 + phase) * 0.0038
+		idle_pitch = sin(_time * speed * 0.92 + phase + 0.6) * deg_to_rad(2.2 if is_left_hand else 3.2)
+		idle_yaw = sin(_time * 0.62 + phase * 0.9) * deg_to_rad(2.0)
+		idle_roll = cos(_time * 1.05 + phase) * deg_to_rad(2.1 if is_left_hand else 3.0)
+		if _idle_drum_time >= 0.0:
+			# Subtle sympathetic palm rock while drumming fingers on the desk
+			idle_roll += sin(_idle_drum_time * 11.0) * deg_to_rad(1.8)
+			breath_y += 0.0025 * sin(_idle_drum_time * 8.5)
+	elif is_on_block:
+		# Subtle tense breathing + nervous tremor while waiting under the cleaver!
+		var tremor_scale := 1.0 + float(missing) * 0.32
+		breath_y = sin(_time * 2.8 + phase) * 0.0011
+		breath_x = sin(_time * 21.0 + phase) * 0.00055 * tremor_scale
+		idle_roll = cos(_time * 1.9 + phase) * deg_to_rad(0.45)
+	elif _current_pose == Pose.HOLD_CLEAVER:
+		breath_y = sin(_time * 2.2 + phase) * 0.0024
+		idle_roll = cos(_time * 1.5 + phase) * deg_to_rad(0.8)
+	else:
+		breath_y = sin(_time * 2.0 + phase) * 0.0032
+		idle_roll = cos(_time * 1.3 + phase) * deg_to_rad(1.1)
+
+	# Adrenaline micro-shiver when hand is missing digits
+	if missing > 0 and (is_resting or is_on_block):
+		var shiv := float(missing) * 0.00028
+		breath_x += sin(_time * 27.0 + phase) * shiv
+		idle_roll += cos(_time * 23.0 + phase) * deg_to_rad(0.22 * float(missing))
+
+	var desired_pos := _target_model_pos + _impulse_pos + Vector3(breath_x, breath_y, breath_z)
+	var desired_rot := _target_model_rot + _impulse_rot + Vector3(idle_pitch, idle_yaw, idle_roll)
 
 	var t := clampf(delta * pose_snap_speed, 0.0, 1.0)
 	model_root.position = model_root.position.lerp(desired_pos, t)
@@ -478,19 +551,52 @@ func _process(delta: float) -> void:
 
 		var angles := _get_finger_target_angles(fname)
 		var is_hl := (fname == _highlighted_finger)
-		var lift_deg := (8.0 + 3.0 * sin(_time * 10.0)) if is_hl else 0.0
-		var micro := sin(_time * 2.6 + float(idx) * 0.7 + phase) * (1.6 if _current_pose == Pose.IDLE else 0.3)
-		var rest_rot: Vector3 = _finger_rest_rot.get(fname, Vector3.ZERO)
+		var lift_deg := (8.0 + 3.2 * sin(_time * 11.5)) if is_hl else 0.0
 
+		var finger_idle_px := 0.0
+		var finger_idle_dx := 0.0
+		var finger_idle_py := 0.0
+
+		if is_resting:
+			# Continuous organic finger curl wave + subtle splay breathing
+			var wave := sin(_time * 1.85 + float(idx) * 0.85 + phase)
+			var wave2 := cos(_time * 1.12 + float(idx) * 1.3 + phase * 0.7)
+			var amp := 4.8 if _current_pose == Pose.IDLE else 3.4
+			finger_idle_px = wave * amp + wave2 * (amp * 0.45)
+			finger_idle_dx = wave * (amp * 1.15) - wave2 * 1.6
+			finger_idle_py = sin(_time * 0.9 + float(idx) * 1.1 + phase) * 1.6
+
+			# Add crisp tabletop finger-drumming / tapping impulse for this finger!
+			if _idle_drum_time >= 0.0:
+				for step_i in range(_idle_drum_sequence.size()):
+					if _idle_drum_sequence[step_i] == fname:
+						var local_t := _idle_drum_time - float(step_i) * 0.125
+						if local_t >= 0.0 and local_t <= 0.30:
+							# Smooth lift-up then snappy tap-down envelope
+							var u := local_t / 0.30
+							var tap_env := sin(u * PI)
+							tap_env = pow(tap_env, 0.75)
+							var tap_height := 18.0 if not is_left_hand else 12.5
+							finger_idle_px += tap_env * tap_height
+							finger_idle_dx -= tap_env * (tap_height * 0.65)
+		elif is_on_block:
+			# Nervous trembling fingers pinned on the chopping block!
+			var dread := sin(_time * (16.0 if is_hl else 5.2) + float(idx) * 1.9 + phase)
+			finger_idle_px = dread * (2.6 if is_hl else 1.1)
+			finger_idle_dx = dread * (2.0 if is_hl else 0.9)
+		else:
+			finger_idle_px = sin(_time * 2.4 + float(idx) * 0.7 + phase) * 0.8
+
+		var rest_rot: Vector3 = _finger_rest_rot.get(fname, Vector3.ZERO)
 		var target_frot := Vector3(
-			rest_rot.x + deg_to_rad(float(angles["px"]) + lift_deg + micro),
-			rest_rot.y + deg_to_rad(float(angles["py"])),
+			rest_rot.x + deg_to_rad(float(angles["px"]) + lift_deg + finger_idle_px),
+			rest_rot.y + deg_to_rad(float(angles["py"]) + finger_idle_py),
 			rest_rot.z
 		)
 		fnode.rotation = fnode.rotation.lerp(target_frot, t)
 
 		if dnode != null:
-			var target_drot := Vector3(deg_to_rad(float(angles["dx"]) + micro * 0.6), 0.0, 0.0)
+			var target_drot := Vector3(deg_to_rad(float(angles["dx"]) + finger_idle_dx), 0.0, 0.0)
 			dnode.rotation = dnode.rotation.lerp(target_drot, t)
 
 		var sc: float = _finger_pop_scale.get(fname, 1.0)

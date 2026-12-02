@@ -16,8 +16,8 @@
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
 shader = ExtResource("2_post")
-shader_parameter/color_levels = 47.0
-shader_parameter/dither_strength = 1.5
+shader_parameter/color_levels = 31.0
+shader_parameter/dither_strength = 0.96
 shader_parameter/vignette_intensity = 1.5
 shader_parameter/vignette_softness = 0.65
 shader_parameter/scanline_strength = 0.0
@@ -132,12 +132,12 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 stretch = true
-stretch_shrink = 2
+stretch_shrink = 3
 
 [node name="SubViewport" type="SubViewport" parent="PSXViewportContainer"]
 handle_input_locally = false
 msaa_3d = 0
-size = Vector2i(640, 360)
+size = Vector2i(426, 240)
 render_target_update_mode = 4
 
 [node name="World" type="Node3D" parent="PSXViewportContainer/SubViewport"]
@@ -146,9 +146,9 @@ render_target_update_mode = 4
 environment = SubResource("Environment_tabletop")
 
 [node name="Camera3D" type="Camera3D" parent="PSXViewportContainer/SubViewport/World"]
-transform = Transform3D(1, 0, 0, 0, 0.894934, 0.446198, 0, -0.446198, 0.894934, 0.03, 0.62, 0.93)
+transform = Transform3D(1, 0, 0, 0, 0.894934, 0.446198, 0, -0.446198, 0.894934, 0.03, 0.62, 0.89)
 current = true
-fov = 50.0
+fov = 55.0
 near = 0.03
 far = 18.0
 script = ExtResource("3_cam")
@@ -162,7 +162,7 @@ script = ExtResource("4_lamp_script")
 [node name="OverheadSpot" type="SpotLight3D" parent="PSXViewportContainer/SubViewport/World/OverheadLamp"]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, -0.92, 0)
 light_color = Color(1, 0.87, 0.64, 1)
-light_energy = 2.0
+light_energy = 1.8
 shadow_enabled = true
 shadow_bias = 0.03
 spot_range = 4.2
