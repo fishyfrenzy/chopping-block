@@ -6,6 +6,7 @@ enum Phase {
 	ANTE,
 	CHOOSE,
 	PLAYER_CHOP_SELECT,
+	TIE_CHOP_ENEMY_SELECT,
 	RESOLVING,
 	BETWEEN_ROUNDS,
 	GAME_OVER,
@@ -18,6 +19,10 @@ enum ThrowChoice {
 }
 
 const CHOICE_NAMES: Array[String] = ["ROCK", "PAPER", "SCISSORS"]
+# Extensible heuristic power ranking for rings worn by the Player; Dealer AI always targets the highest-ranked ring first!
+const RING_POWER_RANKING: Dictionary = {
+	"lucky_ring": 100,
+}
 const SEVERED_FINGER_MODEL := preload("res://assets/models/severed_finger.glb")
 const LUCKY_RING_MODEL := preload("res://assets/models/lucky_ring.glb")
 const CURSOR_FINGER_TEX := preload("res://assets/ui/cursor_finger.png")
@@ -160,7 +165,7 @@ func _ready() -> void:
 	scissors_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.SCISSORS))
 	chop_prev_button.pressed.connect(func(): _cycle_chop_selection(-1))
 	chop_next_button.pressed.connect(func(): _cycle_chop_selection(1))
-	chop_confirm_button.pressed.connect(_on_confirm_player_chop)
+	chop_confirm_button.pressed.connect(_on_confirm_active_chop)
 	reattach_button.pressed.connect(_on_reattach_pressed)
 	continue_button.pressed.connect(_on_continue_pressed)
 	restart_button.pressed.connect(func(): _start_new_run(false))
@@ -316,7 +321,7 @@ func _prepare_cursor_texture(src: Texture2D) -> Texture2D:
 
 
 func _update_cursor() -> void:
-	var want_cleaver_play := (_phase == Phase.PLAYER_CHOP_SELECT) and (dev_menu == null or not dev_menu.is_menu_open())
+	var want_cleaver_play := (_phase == Phase.PLAYER_CHOP_SELECT or _phase == Phase.TIE_CHOP_ENEMY_SELECT) and (dev_menu == null or not dev_menu.is_menu_open())
 	var want_cleaver_menu := (_phase == Phase.MAIN_MENU) and _menu_mouse_in_hand_circle and not _menu_chopping and (main_menu == null or not main_menu.is_modal_open())
 	var want_cleaver := want_cleaver_play or want_cleaver_menu
 	var mode := 1 if want_cleaver else 0
@@ -342,9 +347,10 @@ func _window_to_subviewport(window_pos: Vector2) -> Dictionary:
 	return {"valid": true, "pos": sv_pos, "size": Vector2(sv.size)}
 
 
-func _pick_finger_under_mouse(window_pos: Vector2) -> int:
+func _pick_finger_under_mouse(window_pos: Vector2, target_hand: HandController = null) -> int:
 	if _chop_candidates.is_empty():
 		return -1
+	var hand := target_hand if target_hand != null else player_left_hand
 	var sv_info := _window_to_subviewport(window_pos)
 	if not sv_info["valid"]:
 		return -1
@@ -353,7 +359,7 @@ func _pick_finger_under_mouse(window_pos: Vector2) -> int:
 	var best_idx := -1
 	var best_dist := sv_size.x * 0.065
 	for i in range(_chop_candidates.size()):
-		var wpos := player_left_hand.get_finger_chop_world_pos(_chop_candidates[i])
+		var wpos := hand.get_finger_chop_world_pos(_chop_candidates[i])
 		if camera_rig.is_position_behind(wpos):
 			continue
 		var screen_pt := camera_rig.unproject_position(wpos)
@@ -459,11 +465,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_equip_lucky_ring()
 				return
 
-	# Allow hovering and clicking fingers directly with the Cleaver cursor during Ante self-chop selection
-	if _phase == Phase.PLAYER_CHOP_SELECT and not dev_menu.is_menu_open():
+	# Allow hovering and clicking fingers directly with the Cleaver cursor during self-chop or tie enemy-chop selection
+	if (_phase == Phase.PLAYER_CHOP_SELECT or _phase == Phase.TIE_CHOP_ENEMY_SELECT) and not dev_menu.is_menu_open():
+		var target_hand := enemy_left_hand if _phase == Phase.TIE_CHOP_ENEMY_SELECT else player_left_hand
 		if event is InputEventMouseMotion:
 			var mm := event as InputEventMouseMotion
-			var hovered := _pick_finger_under_mouse(mm.position)
+			var hovered := _pick_finger_under_mouse(mm.position, target_hand)
 			if hovered >= 0 and hovered != _chop_selected_idx:
 				_chop_selected_idx = hovered
 				_apply_chop_highlight()
@@ -473,13 +480,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
 			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-				var clicked := _pick_finger_under_mouse(mb.position)
+				var clicked := _pick_finger_under_mouse(mb.position, target_hand)
 				if clicked >= 0:
 					if clicked != _chop_selected_idx:
 						_chop_selected_idx = clicked
 						_apply_chop_highlight()
 						_update_ui()
-					_on_confirm_player_chop()
+					_on_confirm_active_chop()
 			return
 
 	if not (event is InputEventKey):
@@ -512,13 +519,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_throw_selected(ThrowChoice.PAPER)
 			elif key.keycode == KEY_3 or key.keycode == KEY_E:
 				_on_throw_selected(ThrowChoice.SCISSORS)
-		Phase.PLAYER_CHOP_SELECT:
+		Phase.PLAYER_CHOP_SELECT, Phase.TIE_CHOP_ENEMY_SELECT:
 			if key.keycode == KEY_A or key.keycode == KEY_LEFT:
 				_cycle_chop_selection(-1)
 			elif key.keycode == KEY_D or key.keycode == KEY_RIGHT:
 				_cycle_chop_selection(1)
 			elif key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
-				_on_confirm_player_chop()
+				_on_confirm_active_chop()
 		Phase.BETWEEN_ROUNDS:
 			if key.keycode == KEY_R:
 				_on_reattach_pressed()
@@ -841,6 +848,11 @@ func _on_menu_continue() -> void:
 			player_right_hand.attach_to_socket(cleaver_rig.grip_socket)
 			player_left_hand.move_to_world_transform(Vector3(0.03, 0.048, 0.145), Vector3.ZERO)
 			player_left_hand.set_pose(HandController.Pose.ON_BLOCK)
+			_apply_chop_highlight()
+		elif _phase == Phase.TIE_CHOP_ENEMY_SELECT:
+			player_right_hand.attach_to_socket(cleaver_rig.grip_socket)
+			enemy_left_hand.move_to_world_transform(Vector3(0.03, 0.048, -0.105), Vector3(0.0, PI, 0.0))
+			enemy_left_hand.set_pose(HandController.Pose.ON_BLOCK)
 			_apply_chop_highlight()
 		elif _phase == Phase.RING_PICK:
 			_enter_ring_pick()
@@ -1504,7 +1516,7 @@ func _begin_player_self_chop_selection() -> void:
 
 
 func _cycle_chop_selection(dir: int) -> void:
-	if _phase != Phase.PLAYER_CHOP_SELECT or _chop_candidates.is_empty():
+	if (_phase != Phase.PLAYER_CHOP_SELECT and _phase != Phase.TIE_CHOP_ENEMY_SELECT) or _chop_candidates.is_empty():
 		return
 	var new_idx := (_chop_selected_idx + dir + _chop_candidates.size()) % _chop_candidates.size()
 	if new_idx == _chop_selected_idx:
@@ -1519,8 +1531,19 @@ func _apply_chop_highlight() -> void:
 	if _chop_candidates.is_empty():
 		return
 	var fname := _chop_candidates[_chop_selected_idx]
-	player_left_hand.highlight_finger(fname, Color(1.0, 0.38, 0.24))
-	cleaver_rig.hover_over_target(player_left_hand.get_finger_chop_world_pos(fname), false)
+	if _phase == Phase.TIE_CHOP_ENEMY_SELECT:
+		enemy_left_hand.highlight_finger(fname, Color(1.0, 0.84, 0.30))
+		cleaver_rig.hover_over_target(enemy_left_hand.get_finger_chop_world_pos(fname), false)
+	else:
+		player_left_hand.highlight_finger(fname, Color(1.0, 0.38, 0.24))
+		cleaver_rig.hover_over_target(player_left_hand.get_finger_chop_world_pos(fname), false)
+
+
+func _on_confirm_active_chop() -> void:
+	if _phase == Phase.TIE_CHOP_ENEMY_SELECT:
+		await _on_confirm_tie_enemy_chop()
+	elif _phase == Phase.PLAYER_CHOP_SELECT:
+		await _on_confirm_player_chop()
 
 
 func _on_confirm_player_chop() -> void:
@@ -1735,10 +1758,202 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 		player_right_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
 		enemy_right_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
 		camera_rig.add_trauma(0.32)
-		_show_callout("DRAW", detail_str, Color(0.90, 0.86, 0.78), 0.82)
+		_show_callout("TIE — BLOOD ESCALATION", detail_str + "  •  CHOP INTO THE POT", Color(1.0, 0.78, 0.38), 1.0)
 
 	_update_ui()
 	await get_tree().create_timer(0.85).timeout
+	if outcome == 0:
+		await _begin_tie_chop_sequence()
+	else:
+		await _after_clash_continue()
+
+
+# ---------------------------------------------------------------------------
+# Tie Escalation: Mutual Chop Into Pot + Heuristic Ring-Power-Ranking Dealer AI
+# ---------------------------------------------------------------------------
+
+func _get_player_finger_ring_id(finger_name: String) -> String:
+	if finger_name == "Thumb" and _lucky_ring_equipped and player_left_hand.is_finger_attached("Thumb"):
+		return "lucky_ring"
+	return ""
+
+
+func _get_player_finger_power_rank(finger_name: String) -> int:
+	var ring_id := _get_player_finger_ring_id(finger_name)
+	if ring_id != "":
+		return int(RING_POWER_RANKING.get(ring_id, 50))
+	return 0
+
+
+func _choose_enemy_target_player_finger(candidates: Array[String]) -> String:
+	# Heuristic AI: always evaluate equipped rings by RING_POWER_RANKING and cut the highest-ranked ringed finger!
+	var best_power := -1
+	var top_picks: Array[String] = []
+	for fname in candidates:
+		var pwr := _get_player_finger_power_rank(fname)
+		if pwr > best_power:
+			best_power = pwr
+			top_picks = [fname]
+		elif pwr == best_power:
+			top_picks.append(fname)
+	if top_picks.is_empty():
+		return candidates[0] if not candidates.is_empty() else ""
+	return top_picks[randi() % top_picks.size()]
+
+
+func _begin_tie_chop_sequence() -> void:
+	# Step 1: Player chooses which ENEMY Left Hand finger to chop into the Pot Tray!
+	if enemy_left_hand.get_attached_count() <= 0:
+		await _play_enemy_tie_retaliation_chop()
+		return
+
+	enemy_left_hand.move_to_world_transform(Vector3(0.03, 0.048, -0.105), Vector3(0.0, PI, 0.0))
+	enemy_left_hand.set_pose(HandController.Pose.ON_BLOCK)
+	player_right_hand.attach_to_socket(cleaver_rig.grip_socket)
+	player_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	enemy_right_hand.set_pose(HandController.Pose.IDLE)
+
+	camera_rig.set_focus_look(Vector3(-5.2, 0.2, 0.0), -4.5)
+	await get_tree().create_timer(0.32).timeout
+
+	_chop_candidates = enemy_left_hand.get_attached_fingers_screen_order()
+	if _chop_candidates.is_empty():
+		await _play_enemy_tie_retaliation_chop()
+		return
+
+	_chop_selected_idx = _chop_candidates.size() / 2
+	_phase = Phase.TIE_CHOP_ENEMY_SELECT
+	_apply_chop_highlight()
+	_update_ui()
+	_show_callout("CHOOSE DEALER'S FINGER", "HOVER / [A / D] AIM   •   CLICK / [SPACE] CHOP INTO POT", Color(1.0, 0.82, 0.34), 1.6)
+
+
+func _on_confirm_tie_enemy_chop() -> void:
+	if _phase != Phase.TIE_CHOP_ENEMY_SELECT or _chop_candidates.is_empty():
+		return
+	_phase = Phase.RESOLVING
+	_update_ui()
+
+	var fname := _chop_candidates[_chop_selected_idx]
+	var chop_pt := enemy_left_hand.get_finger_chop_world_pos(fname)
+
+	_show_callout("CHOP!", "DEALER'S " + fname.to_upper() + " INTO THE POT", Color(1.0, 0.82, 0.34), 0.80)
+	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
+	audio.play_finger_chop()
+
+	var res: Dictionary = enemy_left_hand.sever_specific_finger(fname)
+	var sever_pos: Vector3 = res.get("world_pos", chop_pt)
+	if res.get("severed", false):
+		BloodFX.spawn_chop_spurt(
+			world_root,
+			sever_pos,
+			res.get("spurt_dir", Vector3(0.0, 0.2, 1.0)),
+			res.get("stump_node", null),
+			_blood_splatter_holder
+		)
+
+	camera_rig.add_trauma(0.76)
+	lamp_rig.add_impulse(1.28)
+	_pulse_impact_light(Color(1.0, 0.82, 0.35), 4.2)
+	_trigger_screen_flash(Color(1.0, 0.30, 0.20), 0.50)
+	await _do_hit_stop(0.070)
+
+	pot_tray.add_finger_from_world(sever_pos)
+	_play_delayed_tray_thud(0.24)
+	_update_ui()
+	await get_tree().create_timer(0.32).timeout
+
+	# Pull back cleanly before Dealer's turn to retaliate on YOUR hand!
+	player_right_hand.detach_from_socket()
+	player_right_hand.return_to_home()
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+	cleaver_rig.lift_after_chop()
+	enemy_left_hand.clear_finger_highlight()
+	enemy_left_hand.return_to_home()
+	enemy_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	await get_tree().create_timer(0.28).timeout
+
+	await _play_enemy_tie_retaliation_chop()
+
+
+func _play_enemy_tie_retaliation_chop() -> void:
+	# Step 2: Dealer uses Ring Power Ranking heuristic AI to target your highest-ranked ringed finger into the Pot!
+	var candidates := player_left_hand.get_attached_fingers_screen_order()
+	if candidates.is_empty():
+		await _after_clash_continue()
+		return
+
+	player_left_hand.move_to_world_transform(Vector3(0.03, 0.048, 0.145), Vector3.ZERO)
+	player_left_hand.set_pose(HandController.Pose.ON_BLOCK)
+	enemy_right_hand.attach_to_socket(cleaver_rig.grip_socket)
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+	enemy_left_hand.set_pose(HandController.Pose.REST_LEFT)
+
+	var chosen_name := _choose_enemy_target_player_finger(candidates)
+	var targeting_ring := (_get_player_finger_ring_id(chosen_name) != "")
+
+	camera_rig.set_focus_look(Vector3(-5.2, 0.0, 0.0), -4.5)
+	if targeting_ring:
+		_show_callout("DEALER EYES YOUR RING", "RETALIATING INTO THE POT", Color(1.0, 0.34, 0.24), 1.1)
+	else:
+		_show_callout("DEALER'S CUT", "CHOPPING YOUR FINGER INTO THE POT", Color(1.0, 0.36, 0.28), 1.0)
+	await get_tree().create_timer(0.36).timeout
+
+	var scan_steps := mini(candidates.size(), 4)
+	var prev_scan_name := ""
+	for step in range(scan_steps):
+		var scan_name := candidates[step % candidates.size()]
+		if step == scan_steps - 1:
+			scan_name = chosen_name
+		player_left_hand.highlight_finger(scan_name, Color(1.0, 0.28, 0.22))
+		cleaver_rig.hover_over_target(player_left_hand.get_finger_chop_world_pos(scan_name), true)
+		if scan_name != prev_scan_name:
+			audio.play_finger_select_tick()
+			prev_scan_name = scan_name
+		await get_tree().create_timer(0.14 if step < scan_steps - 1 else 0.28).timeout
+
+	var chop_pt := player_left_hand.get_finger_chop_world_pos(chosen_name)
+	await cleaver_rig.play_chop_windup_and_slam(chop_pt, true)
+	audio.play_finger_chop()
+
+	var res: Dictionary = player_left_hand.sever_specific_finger(chosen_name)
+	var sever_pos: Vector3 = res.get("world_pos", chop_pt)
+	if res.get("severed", false):
+		BloodFX.spawn_chop_spurt(
+			world_root,
+			sever_pos,
+			res.get("spurt_dir", Vector3(0.0, 0.2, -1.0)),
+			res.get("stump_node", null),
+			_blood_splatter_holder
+		)
+
+	if res.get("dropped_ring", false):
+		_lucky_ring_equipped = false
+		var ring_from: Vector3 = res.get("ring_world_pos", sever_pos)
+		jewelry_box.return_ring_from_world(ring_from)
+		diegetic_odds.set_active(false, true)
+		_show_callout("LUCKY RING SEVERED!", "THE DEALER TOOK YOUR SIGHT", Color(1.0, 0.52, 0.24), 1.55)
+
+	camera_rig.add_trauma(0.82)
+	lamp_rig.add_impulse(1.35)
+	_pulse_impact_light(Color(1.0, 0.14, 0.12), 4.8)
+	_trigger_screen_flash(Color(0.96, 0.12, 0.12), 0.78)
+	await _do_hit_stop(0.075)
+
+	pot_tray.add_finger_from_world(sever_pos)
+	_play_delayed_tray_thud(0.24)
+	_update_ui()
+	await get_tree().create_timer(0.36).timeout
+
+	enemy_right_hand.detach_from_socket()
+	cleaver_rig.lift_after_chop()
+	player_left_hand.clear_finger_highlight()
+	player_left_hand.return_to_home()
+	player_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	enemy_right_hand.return_to_home()
+	enemy_right_hand.set_pose(HandController.Pose.IDLE)
+	await get_tree().create_timer(0.30).timeout
+
 	await _after_clash_continue()
 
 
@@ -1989,7 +2204,7 @@ func _update_ui() -> void:
 	ring_pick_panel.visible = (_phase == Phase.RING_PICK)
 	ante_panel.visible = (_phase == Phase.ANTE)
 	rps_panel.visible = (_phase == Phase.CHOOSE)
-	chop_panel.visible = (_phase == Phase.PLAYER_CHOP_SELECT)
+	chop_panel.visible = (_phase == Phase.PLAYER_CHOP_SELECT or _phase == Phase.TIE_CHOP_ENEMY_SELECT)
 	between_panel.visible = (_phase == Phase.BETWEEN_ROUNDS)
 	gameover_panel.visible = (_phase == Phase.GAME_OVER)
 
@@ -2007,6 +2222,10 @@ func _update_ui() -> void:
 			chop_confirm_button.text = "[SPACE] CHOP THUMB (LOSES LUCKY RING!)"
 		else:
 			chop_confirm_button.text = "[SPACE] CHOP %s" % target_name
+
+	elif _phase == Phase.TIE_CHOP_ENEMY_SELECT and not _chop_candidates.is_empty():
+		var foe_target := _chop_candidates[_chop_selected_idx].to_upper()
+		chop_confirm_button.text = "[SPACE] CHOP DEALER'S %s INTO POT" % foe_target
 
 	elif _phase == Phase.BETWEEN_ROUNDS:
 		var missing: int = player_left_hand.get_missing_count()
