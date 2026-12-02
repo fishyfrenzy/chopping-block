@@ -1,0 +1,11 @@
+id,beat,mode,speed,text,notes
+intro_ring_1,Beat 1 - Jewelry Box,wait,34,"A CHARM FOR YOUR FIRST HAND.",Camera tilts to open Jewelry Box with warm gold glow
+intro_ring_2,Beat 1 - Jewelry Box,wait,34,"SLIP THE LUCKY RING ON. IT READS MY TELLS.",Dealer explains what the Lucky Ring does
+intro_ring_prompt,Beat 1 - Jewelry Box,persistent,42,"TAKE THE RING FROM THE BOX.",Stays up while player clicks ring or presses SPACE
+intro_odds_1,Beat 2 - 3D Odds,wait,34,"THESE ARE MY ODDS FOR THIS ROUND.",Camera tilts up to floating 3D Rock/Paper/Scissors odds
+intro_thumb_1,Beat 2 - Left Hand Thumb,wait,34,"IT SITS ON YOUR THUMB. LOSE THE THUMB, LOSE THE SIGHT.",Camera tilts down to lifted Left Hand with Thumb ring
+intro_ante_1,Beat 3 - Pot Tray & Ante,wait,34,"ONE FINGER TO SIT AT THE TABLE.",Camera tilts to Pot Tray and Chopping Block
+intro_ante_2,Beat 3 - Pot Tray & Ante,wait,34,"CHOP YOUR OWN — OR PULL FROM YOUR JAR LATER.",Explains chopping own finger vs pulling from Finger Jar
+intro_ante_prompt,Beat 3 - Pot Tray & Ante,persistent,42,"PAY ONE FINGER INTO THE TRAY.",Stays up until player starts paying Ante
+intro_bo3_1,Beat 4 - Matched Pot,wait,34,"MATCHED. BEST OF THREE.",Camera tilts to loaded Pot Tray after Dealer matches Ante
+intro_bo3_2,Beat 4 - Matched Pot,wait,34,"WINNER TAKES THE TRAY.",Final line before live BO3 begins

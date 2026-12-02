@@ -5,8 +5,10 @@ signal line_finished
 signal advance_requested
 
 const MONO_FONT_PATH := "res://assets/fonts/buckshot_mono.ttf"
+const DIALOGUE_CSV_PATH := "res://data/dialogue.csv"
 
 var _audio: AudioManager = null
+var _lines: Dictionary = {}
 var _root: Control
 var _strip: PanelContainer
 var _vbox: VBoxContainer
@@ -26,12 +28,47 @@ var _blip_counter: int = 0
 
 func _ready() -> void:
 	layer = 40
+	load_dialogue_csv()
 	_build_ui()
 	visible = false
 
 
 func setup(audio_mgr: AudioManager) -> void:
 	_audio = audio_mgr
+
+
+func load_dialogue_csv(path: String = DIALOGUE_CSV_PATH) -> void:
+	_lines.clear()
+	if not FileAccess.file_exists(path):
+		return
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return
+	var header := f.get_csv_line()
+	var id_col := header.find("id")
+	var text_col := header.find("text")
+	var speed_col := header.find("speed")
+	var mode_col := header.find("mode")
+	if id_col < 0 or text_col < 0:
+		f.close()
+		return
+	while not f.eof_reached():
+		var row := f.get_csv_line()
+		if row.size() <= maxi(id_col, text_col):
+			continue
+		var line_id := row[id_col].strip_edges()
+		if line_id == "":
+			continue
+		var speed_val := 34.0
+		if speed_col >= 0 and row.size() > speed_col and row[speed_col].strip_edges().is_valid_float():
+			speed_val = maxf(row[speed_col].strip_edges().to_float(), 6.0)
+		var mode_val := row[mode_col].strip_edges() if (mode_col >= 0 and row.size() > mode_col) else "wait"
+		_lines[line_id] = {
+			"text": row[text_col],
+			"speed": speed_val,
+			"mode": mode_val,
+		}
+	f.close()
 
 
 func _build_ui() -> void:
@@ -109,6 +146,31 @@ func _build_ui() -> void:
 
 func is_blocking() -> bool:
 	return visible and not _persistent_mode
+
+
+func say_id(line_id: String, fallback_text: String = "", fallback_speed: float = 34.0) -> void:
+	var txt := fallback_text
+	var spd := fallback_speed
+	if _lines.has(line_id):
+		var entry: Dictionary = _lines[line_id]
+		txt = str(entry.get("text", fallback_text))
+		spd = float(entry.get("speed", fallback_speed))
+	if txt.strip_edges() == "":
+		return
+	await say_and_wait(txt, spd)
+
+
+func show_persistent_id(line_id: String, fallback_text: String = "", fallback_speed: float = 42.0) -> void:
+	var txt := fallback_text
+	var spd := fallback_speed
+	if _lines.has(line_id):
+		var entry: Dictionary = _lines[line_id]
+		txt = str(entry.get("text", fallback_text))
+		spd = float(entry.get("speed", fallback_speed))
+	if txt.strip_edges() == "":
+		hide_dialogue()
+		return
+	show_persistent(txt, spd)
 
 
 func say_and_wait(text: String, speed: float = 34.0) -> void:

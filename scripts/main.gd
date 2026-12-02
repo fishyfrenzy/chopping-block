@@ -1047,15 +1047,15 @@ func _enter_ring_pick() -> void:
 		await get_tree().create_timer(0.55).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_and_wait("A CHARM FOR YOUR FIRST HAND.")
+		await dialogue_box.say_id("intro_ring_1", "A CHARM FOR YOUR FIRST HAND.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_and_wait("SLIP THE LUCKY RING ON. IT READS MY TELLS.")
+		await dialogue_box.say_id("intro_ring_2", "SLIP THE LUCKY RING ON. IT READS MY TELLS.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 		_phase = Phase.RING_PICK
 		_update_ui()
-		dialogue_box.show_persistent("TAKE THE RING FROM THE BOX.")
+		dialogue_box.show_persistent_id("intro_ring_prompt", "TAKE THE RING FROM THE BOX.")
 		return
 
 	_phase = Phase.RING_PICK
@@ -1172,7 +1172,7 @@ func _on_equip_lucky_ring() -> void:
 		await get_tree().create_timer(0.36).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_and_wait("THESE ARE MY ODDS FOR THIS ROUND.")
+		await dialogue_box.say_id("intro_odds_1", "THESE ARE MY ODDS FOR THIS ROUND.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 
@@ -1191,7 +1191,7 @@ func _on_equip_lucky_ring() -> void:
 		await get_tree().create_timer(0.36).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_and_wait("IT SITS ON YOUR THUMB. LOSE THE THUMB, LOSE THE SIGHT.")
+		await dialogue_box.say_id("intro_thumb_1", "IT SITS ON YOUR THUMB. LOSE THE THUMB, LOSE THE SIGHT.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 
@@ -1275,15 +1275,15 @@ func _setup_round(round_number: int) -> void:
 		await get_tree().create_timer(0.38).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_and_wait("ONE FINGER TO SIT AT THE TABLE.")
+		await dialogue_box.say_id("intro_ante_1", "ONE FINGER TO SIT AT THE TABLE.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_and_wait("CHOP YOUR OWN — OR PULL FROM YOUR JAR LATER.")
+		await dialogue_box.say_id("intro_ante_2", "CHOP YOUR OWN — OR PULL FROM YOUR JAR LATER.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 		_phase = Phase.ANTE
 		_update_ui()
-		dialogue_box.show_persistent("PAY ONE FINGER INTO THE TRAY.")
+		dialogue_box.show_persistent_id("intro_ante_prompt", "PAY ONE FINGER INTO THE TRAY.")
 		return
 
 	_phase = Phase.ANTE
@@ -1456,10 +1456,10 @@ func _continue_player_ante_payment() -> void:
 		await get_tree().create_timer(0.34).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_and_wait("MATCHED. BEST OF THREE.")
+		await dialogue_box.say_id("intro_bo3_1", "MATCHED. BEST OF THREE.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_and_wait("WINNER TAKES THE TRAY.")
+		await dialogue_box.say_id("intro_bo3_2", "WINNER TAKES THE TRAY.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 		dialogue_box.hide_dialogue()
