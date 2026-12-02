@@ -2,7 +2,7 @@ class_name AudioManager
 extends Node
 
 const AMBIENCE_STREAM := preload("res://assets/audio/evil_ambience.ogg")
-const CHOP_WINDUP_STREAM := preload("res://assets/audio/chop_wind_up.mp3")
+const CHOP_WINDUP_STREAM := preload("res://assets/audio/chop_wind_up.wav")
 const RPS_LOOP_STREAM := preload("res://assets/audio/rps_loop.mp3")
 const RPS_FINALE_STREAM := preload("res://assets/audio/rps_finale.mp3")
 
@@ -36,7 +36,7 @@ const WET_BREAK_STREAMS: Array[AudioStream] = [
 ]
 const WET_BREAK_GAINS_DB: Array[float] = [0.0, -1.5, 4.0, -0.5, 0.5, 2.5, 1.5, 4.0, 4.0, 4.5]
 
-# Default: ONLY the 2 fleshy sounds enabled for finger selection (toggleable live in Dev Menu!)
+# Default: ONLY the 2 fleshy sounds enabled for finger selection
 var select_enabled: Array[bool] = [true, true, false, false, false]
 var ambience_volume_db: float = -13.0
 var sfx_trim_db: float = 0.0
@@ -49,39 +49,49 @@ var _pool_idx: int = 0
 var _last_wet_idx: int = -1
 var _last_select_idx: int = -1
 var _muted: bool = false
+var _windup_active: bool = false
+var _duck_tween: Tween = null
 
 
 func _ready() -> void:
+	# Keep audio fades & watchdogs immune to hit-stop time_scale changes
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
 	_ambience_player = AudioStreamPlayer.new()
-	var amb := AMBIENCE_STREAM.duplicate() as AudioStreamOggVorbis
-	if amb != null:
-		amb.loop = true
-		_ambience_player.stream = amb
-	else:
-		_ambience_player.stream = AMBIENCE_STREAM
+	var amb_stream: AudioStream = AMBIENCE_STREAM
+	if amb_stream is AudioStreamOggVorbis:
+		(amb_stream as AudioStreamOggVorbis).loop = true
+	_ambience_player.stream = amb_stream
 	_ambience_player.volume_db = ambience_volume_db
+	_ambience_player.finished.connect(_on_ambience_finished)
 	add_child(_ambience_player)
 
 	_windup_player = AudioStreamPlayer.new()
-	var wu := CHOP_WINDUP_STREAM.duplicate() as AudioStreamMP3
-	if wu != null:
-		wu.loop = true
-		_windup_player.stream = wu
-	else:
-		_windup_player.stream = CHOP_WINDUP_STREAM
+	_windup_player.stream = CHOP_WINDUP_STREAM
 	_windup_player.volume_db = -7.0
+	_windup_player.finished.connect(_on_windup_finished)
 	add_child(_windup_player)
 
 	_rps_beat_player = AudioStreamPlayer.new()
 	_rps_beat_player.stream = RPS_LOOP_STREAM
 	add_child(_rps_beat_player)
 
-	for i in range(8):
+	for i in range(12):
 		var p := AudioStreamPlayer.new()
 		add_child(p)
 		_sfx_pool.append(p)
 
 	start_ambience()
+
+
+func _on_ambience_finished() -> void:
+	if is_inside_tree():
+		_ambience_player.play()
+
+
+func _on_windup_finished() -> void:
+	if is_inside_tree() and _windup_active:
+		_windup_player.play()
 
 
 func start_ambience() -> void:
@@ -91,7 +101,7 @@ func start_ambience() -> void:
 
 func set_ambience_volume(db: float) -> void:
 	ambience_volume_db = db
-	if _ambience_player != null:
+	if _ambience_player != null and not _windup_active:
 		_ambience_player.volume_db = db
 
 
@@ -127,6 +137,9 @@ func toggle_mute() -> void:
 
 
 func _play_one_shot(stream: AudioStream, volume_db: float = 0.0, pitch: float = 1.0, start_sec: float = 0.0) -> void:
+	# Ensure ambience never silently drops out
+	if _ambience_player != null and not _ambience_player.playing:
+		_ambience_player.play()
 	var p := _sfx_pool[_pool_idx]
 	_pool_idx = (_pool_idx + 1) % _sfx_pool.size()
 	p.stop()
@@ -134,6 +147,14 @@ func _play_one_shot(stream: AudioStream, volume_db: float = 0.0, pitch: float = 
 	p.volume_db = volume_db
 	p.pitch_scale = pitch
 	p.play(start_sec)
+
+
+func _duck_ambience_to(target_db: float, duration: float) -> void:
+	if _duck_tween != null and _duck_tween.is_valid():
+		_duck_tween.kill()
+	_duck_tween = create_tween()
+	_duck_tween.set_ignore_time_scale(true)
+	_duck_tween.tween_property(_ambience_player, "volume_db", target_db, duration)
 
 
 func play_rps_beat(beat_index: int) -> void:
@@ -151,19 +172,19 @@ func play_rps_finale(outcome: int) -> void:
 
 
 func start_chop_windup() -> void:
-	var tw := create_tween()
-	tw.tween_property(_ambience_player, "volume_db", ambience_volume_db - 5.0, 0.25)
+	_windup_active = true
+	_duck_ambience_to(ambience_volume_db - 5.0, 0.25)
 	_windup_player.stop()
 	_windup_player.volume_db = -7.0 + sfx_trim_db
 	_windup_player.pitch_scale = randf_range(0.96, 1.04)
-	_windup_player.play(3.6)
+	_windup_player.play(0.0)
 
 
 func stop_chop_windup() -> void:
-	if _windup_player.playing:
+	_windup_active = false
+	if _windup_player != null and _windup_player.playing:
 		_windup_player.stop()
-	var tw := create_tween()
-	tw.tween_property(_ambience_player, "volume_db", ambience_volume_db, 0.45)
+	_duck_ambience_to(ambience_volume_db, 0.45)
 
 
 func play_finger_select_tick() -> void:
@@ -172,7 +193,7 @@ func play_finger_select_tick() -> void:
 		if select_enabled[i]:
 			pool.append(i)
 	if pool.is_empty():
-		pool = [0, 1]  # Fallback to fleshy meat sounds if all unchecked
+		pool = [0, 1]
 
 	var idx := pool[randi() % pool.size()]
 	if pool.size() > 1 and idx == _last_select_idx:

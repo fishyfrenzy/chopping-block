@@ -14,7 +14,7 @@ var _ang_z: float = 0.0
 
 
 func _ready() -> void:
-	PSXMaterialHelper.apply_psx_materials(self, "overhead_lamp", Color.WHITE, 0.42)
+	PSXMaterialHelper.apply_psx_materials(self, "overhead_lamp", Color.WHITE, 0.10)
 	_disable_self_shadows(self)
 	_build_volumetric_light_cone()
 

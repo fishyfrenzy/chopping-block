@@ -76,9 +76,9 @@ func _capture_defaults() -> void:
 	_defaults = {
 		"pixelation_shrink": float(_subviewport_container.stretch_shrink),
 		"color_levels": float(post_mat.get_shader_parameter("color_levels")) if post_mat else 24.0,
-		"dither_strength": float(post_mat.get_shader_parameter("dither_strength")) if post_mat else 0.92,
-		"vertex_jitter": 0.45,
-		"vignette_intensity": float(post_mat.get_shader_parameter("vignette_intensity")) if post_mat else 0.72,
+		"dither_strength": float(post_mat.get_shader_parameter("dither_strength")) if post_mat else 1.50,
+		"vertex_jitter": 0.10,
+		"vignette_intensity": float(post_mat.get_shader_parameter("vignette_intensity")) if post_mat else 1.50,
 		"scanline_strength": float(post_mat.get_shader_parameter("scanline_strength")) if post_mat else 0.055,
 		"spot_energy": _overhead_spot.light_energy,
 		"spot_angle": _overhead_spot.spot_angle,

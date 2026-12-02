@@ -25,10 +25,10 @@ const SEVER_ORDER: Array[String] = ["Pinky", "Ring", "Thumb", "Middle", "Index"]
 @onready var model_root: Node3D = $Model
 
 var _home_pos: Vector3
-var _home_rot: Vector3
+var _home_basis: Basis = Basis.IDENTITY
 var _base_scale: Vector3 = Vector3.ONE
 var _target_world_pos: Vector3
-var _target_world_rot: Vector3
+var _target_world_basis: Basis = Basis.IDENTITY
 var _attached_socket: Node3D = null
 
 var _finger_nodes: Dictionary = {}
@@ -57,10 +57,10 @@ var _flash_color: Color = Color.WHITE
 
 func _ready() -> void:
 	_home_pos = global_position
-	_home_rot = global_rotation
+	_home_basis = global_transform.basis.orthonormalized()
 	_base_scale = scale
 	_target_world_pos = _home_pos
-	_target_world_rot = _home_rot
+	_target_world_basis = _home_basis
 
 	var tex_key := "hand_enemy" if is_enemy else "hand_modular"
 	var fallback_key := "hand_modular" if is_enemy else ""
@@ -70,7 +70,7 @@ func _ready() -> void:
 		model_root,
 		tex_key,
 		tint,
-		0.45,
+		0.10,
 		fallback_key
 	)
 
@@ -113,7 +113,7 @@ func _collect_shader_materials(node: Node) -> Array[ShaderMaterial]:
 func move_to_world_transform(pos: Vector3, rot: Vector3) -> void:
 	_attached_socket = null
 	_target_world_pos = pos
-	_target_world_rot = rot
+	_target_world_basis = Basis.from_euler(rot).orthonormalized()
 
 
 func attach_to_socket(socket: Node3D) -> void:
@@ -128,7 +128,7 @@ func detach_from_socket() -> void:
 func return_to_home() -> void:
 	_attached_socket = null
 	_target_world_pos = _home_pos
-	_target_world_rot = _home_rot
+	_target_world_basis = _home_basis
 
 
 func set_pose(pose: Pose) -> void:
@@ -145,8 +145,8 @@ func set_pose(pose: Pose) -> void:
 			_target_model_pos = Vector3(0.0, 0.014, 0.0)
 			_target_model_rot = Vector3(0.0, 0.0, 0.0)
 		Pose.GRAB_PIN:
-			_target_model_pos = Vector3(0.0, 0.028, 0.0)
-			_target_model_rot = Vector3(deg_to_rad(-12.0), deg_to_rad(14.0 * side_sign), deg_to_rad(-16.0 * side_sign))
+			_target_model_pos = Vector3(0.0, 0.022, 0.0)
+			_target_model_rot = Vector3(deg_to_rad(-10.0), 0.0, deg_to_rad(-8.0 * side_sign))
 		Pose.HOLD_CLEAVER:
 			# Zero local offset so palm sits dead-on the Cleaver GripSocket!
 			_target_model_pos = Vector3.ZERO
@@ -429,22 +429,18 @@ func _process(delta: float) -> void:
 	_time += delta
 
 	if _attached_socket != null and is_instance_valid(_attached_socket):
-		# Follow the Cleaver wooden handle socket tightly in 1-to-1 lockstep!
 		var st := clampf(delta * 26.0, 0.0, 1.0)
 		var target_basis := _attached_socket.global_transform.basis.orthonormalized()
 		var cur_basis := global_transform.basis.orthonormalized()
 		var blended_basis := cur_basis.slerp(target_basis, st)
-		global_position = global_position.lerp(_attached_socket.global_position, st)
-		global_transform = Transform3D(blended_basis.scaled(_base_scale), global_position)
+		var new_pos := global_position.lerp(_attached_socket.global_position, st)
+		global_transform = Transform3D(blended_basis.scaled(_base_scale), new_pos)
 	else:
-		var wt := clampf(delta * 9.5, 0.0, 1.0)
-		global_position = global_position.lerp(_target_world_pos, wt)
-		global_rotation = Vector3(
-			lerp_angle(global_rotation.x, _target_world_rot.x, wt),
-			lerp_angle(global_rotation.y, _target_world_rot.y, wt),
-			lerp_angle(global_rotation.z, _target_world_rot.z, wt)
-		)
-		scale = _base_scale
+		var wt := clampf(delta * 10.5, 0.0, 1.0)
+		var cur_basis := global_transform.basis.orthonormalized()
+		var blended_basis := cur_basis.slerp(_target_world_basis, wt)
+		var new_pos := global_position.lerp(_target_world_pos, wt)
+		global_transform = Transform3D(blended_basis.scaled(_base_scale), new_pos)
 
 	# Decay full-hand impact flash
 	if _flash_amount > 0.001:

@@ -136,6 +136,28 @@ class MeshData:
         self.add_tri(p0, p1, p2, uv0, uv1, uv2, uv_region=uv_region, flip=flip)
         self.add_tri(p0, p2, p3, uv0, uv2, uv3, uv_region=uv_region, flip=flip)
 
+    def smooth_normals(self, crease_deg: float = 70.0):
+        """Averages normals across shared vertex positions within crease angle for smooth PS2 organic shading."""
+        cos_thresh = math.cos(math.radians(crease_deg))
+        buckets: Dict[Tuple[int, int, int], List[int]] = {}
+        for idx, p in enumerate(self.positions):
+            key = (int(round(p[0] * 10000.0)), int(round(p[1] * 10000.0)), int(round(p[2] * 10000.0)))
+            buckets.setdefault(key, []).append(idx)
+        new_normals = list(self.normals)
+        for idxs in buckets.values():
+            if len(idxs) <= 1:
+                continue
+            for i in idxs:
+                ni = self.normals[i]
+                sx, sy, sz = 0.0, 0.0, 0.0
+                for j in idxs:
+                    nj = self.normals[j]
+                    dot = ni[0] * nj[0] + ni[1] * nj[1] + ni[2] * nj[2]
+                    if dot >= cos_thresh:
+                        sx += nj[0]; sy += nj[1]; sz += nj[2]
+                new_normals[i] = v_norm((sx, sy, sz))
+        self.normals = new_normals
+
 
 class SceneNode:
     def __init__(
@@ -637,6 +659,7 @@ def build_hand_modular(mirror_x: bool = False):
         cap_start_reg=r_wrist[1],
     )
 
+    m_palm.smooth_normals(72.0)
     root = SceneNode("HandLeft" if mirror_x else "HandModular")
     root.add_child(SceneNode("Palm", m_palm))
 
@@ -676,6 +699,7 @@ def build_hand_modular(mirror_x: bool = False):
             side_rect=prox_rect,
             side_reg=f_reg,
         )
+        m_prox.smooth_normals(75.0)
         finger_node.add_child(SceneNode(f"Proximal_{fname}", m_prox))
 
         m_dist = MeshData(f"Distal_{fname}", material_index=0)
@@ -709,6 +733,7 @@ def build_hand_modular(mirror_x: bool = False):
             rect_uv(nail_rect, 1.0, 1.0),
             uv_region=r_nails[1],
         )
+        m_dist.smooth_normals(70.0)
 
         dist_node = SceneNode(f"Distal_{fname}", m_dist, translation=(0.0, 0.0, -lp))
         finger_node.add_child(dist_node)
@@ -790,6 +815,7 @@ def build_severed_finger():
         uv_region=r_nail[1],
     )
 
+    m_finger.smooth_normals(72.0)
     root = SceneNode("SeveredFinger", m_finger)
     materials = [
         {"name": "SeveredFingerSkin", "baseColorFactor": [0.74, 0.58, 0.50, 1.0], "roughnessFactor": 0.78, "metallicFactor": 0.0}

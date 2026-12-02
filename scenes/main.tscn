@@ -16,11 +16,11 @@
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
 shader = ExtResource("2_post")
-shader_parameter/color_levels = 24.0
-shader_parameter/dither_strength = 0.92
-shader_parameter/vignette_intensity = 0.72
+shader_parameter/color_levels = 47.0
+shader_parameter/dither_strength = 1.5
+shader_parameter/vignette_intensity = 1.5
 shader_parameter/vignette_softness = 0.65
-shader_parameter/scanline_strength = 0.055
+shader_parameter/scanline_strength = 0.0
 shader_parameter/screen_flash_color = Color(0.95, 0.15, 0.12, 1)
 shader_parameter/screen_flash_amount = 0.0
 
@@ -146,15 +146,15 @@ render_target_update_mode = 4
 environment = SubResource("Environment_tabletop")
 
 [node name="Camera3D" type="Camera3D" parent="PSXViewportContainer/SubViewport/World"]
-transform = Transform3D(1, 0, 0, 0, 0.894934, 0.446198, 0, -0.446198, 0.894934, 0.03, 0.62, 0.90)
+transform = Transform3D(1, 0, 0, 0, 0.894934, 0.446198, 0, -0.446198, 0.894934, 0.03, 0.62, 0.93)
 current = true
-fov = 54.0
+fov = 50.0
 near = 0.03
 far = 18.0
 script = ExtResource("3_cam")
 
 [node name="OverheadLamp" type="Node3D" parent="PSXViewportContainer/SubViewport/World"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08, 1.32, -0.02)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 1.30, -0.02)
 script = ExtResource("4_lamp_script")
 
 [node name="LampModel" parent="PSXViewportContainer/SubViewport/World/OverheadLamp" instance=ExtResource("5_lamp_model")]
@@ -162,12 +162,12 @@ script = ExtResource("4_lamp_script")
 [node name="OverheadSpot" type="SpotLight3D" parent="PSXViewportContainer/SubViewport/World/OverheadLamp"]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, -0.92, 0)
 light_color = Color(1, 0.87, 0.64, 1)
-light_energy = 5.4
+light_energy = 2.0
 shadow_enabled = true
 shadow_bias = 0.03
 spot_range = 4.2
 spot_attenuation = 0.95
-spot_angle = 56.0
+spot_angle = 53.0
 spot_angle_attenuation = 1.15
 
 [node name="BulbGlow" type="OmniLight3D" parent="PSXViewportContainer/SubViewport/World/OverheadLamp"]
@@ -194,18 +194,18 @@ transform = Transform3D(1.1516, 0, -0.2575, 0, 1.18, 0, 0.2575, 0, 1.1516, -0.15
 transform = Transform3D(1.1649, 0, 0.1880, 0, 1.18, 0, -0.1880, 0, 1.1649, 0.24, 0.025, 0.34)
 
 [node name="EnemyLeftHand" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("9_hand_left")]
-transform = Transform3D(-1.18, 0, 0, 0, 1.18, 0, 0, 0, -1.18, -0.14, 0.02, -0.34)
+transform = Transform3D(-1.18, 0, 0, 0, 1.18, 0, 0, 0, -1.18, 0.16, 0.02, -0.32)
 is_enemy = true
 
 [node name="EnemyRightHand" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("8_hand_right")]
-transform = Transform3D(-1.18, 0, 0, 0, 1.18, 0, 0, 0, -1.18, 0.18, 0.025, -0.32)
+transform = Transform3D(-1.18, 0, 0, 0, 1.18, 0, 0, 0, -1.18, -0.16, 0.025, -0.32)
 is_enemy = true
 
 [node name="CleaverRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("10_cleaver")]
 transform = Transform3D(0.9205, 0.2202, -0.3227, -0.2334, 0.9724, 0, 0.3137, 0.0753, 0.9465, 0.29, 0.078, -0.02)
 
 [node name="FingerJarRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("11_jar")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.42, 0, 0.04)
+transform = Transform3D(1.08, 0, 0, 0, 1.08, 0, 0, 0, 1.08, -0.43, 0, 0.04)
 
 [node name="TableAnteFingers" type="Node3D" parent="PSXViewportContainer/SubViewport/World"]
 

@@ -93,8 +93,8 @@ var _callout_fade_tween: Tween = null
 
 func _ready() -> void:
 	randomize()
-	PSXMaterialHelper.apply_psx_materials(desk_root, "desk", Color(0.96, 0.94, 0.90, 1.0), 0.32)
-	PSXMaterialHelper.apply_psx_materials(chopping_block, "chopping_block", Color.WHITE, 0.35)
+	PSXMaterialHelper.apply_psx_materials(desk_root, "desk", Color(0.96, 0.94, 0.90, 1.0), 0.10)
+	PSXMaterialHelper.apply_psx_materials(chopping_block, "chopping_block", Color.WHITE, 0.10)
 
 	ante_button.pressed.connect(_on_ante_pressed)
 	rock_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.ROCK))
@@ -351,7 +351,7 @@ func _on_ante_pressed() -> void:
 func _spawn_table_ante_finger(from_world: Vector3, slot_index: int, total_slots: int) -> void:
 	var inst := SEVERED_FINGER_MODEL.instantiate() as Node3D
 	table_ante_holder.add_child(inst)
-	PSXMaterialHelper.apply_psx_materials(inst, "severed_finger", Color(0.95, 0.88, 0.84, 1.0), 0.45)
+	PSXMaterialHelper.apply_psx_materials(inst, "severed_finger", Color(0.95, 0.88, 0.84, 1.0), 0.10)
 
 	inst.global_position = from_world
 	inst.rotation = Vector3(randf_range(-0.3, 0.3), randf_range(0.0, TAU), randf_range(-0.2, 0.2))
@@ -467,8 +467,8 @@ func _begin_player_chop_selection() -> void:
 	enemy_left_hand.move_to_world_transform(Vector3(0.03, 0.048, -0.105), Vector3(0.0, PI, 0.0))
 	enemy_left_hand.set_pose(HandController.Pose.ON_BLOCK)
 
-	# Your Left Hand pins the Enemy's wrist on the left side while your Right Hand GRABS THE CLEAVER!
-	player_left_hand.move_to_world_transform(Vector3(-0.08, 0.084, -0.105), Vector3(0.0, -0.45, 0.0))
+	# Your Left Hand pins the Enemy's wrist from the front-left while your Right Hand GRABS THE CLEAVER!
+	player_left_hand.move_to_world_transform(Vector3(-0.095, 0.056, 0.015), Vector3(0.0, -0.14, 0.0))
 	player_left_hand.set_pose(HandController.Pose.GRAB_PIN)
 	player_right_hand.attach_to_socket(cleaver_rig.grip_socket)
 
@@ -554,14 +554,15 @@ func _on_confirm_player_chop() -> void:
 func _launch_visual_finger_into_jar(from_world: Vector3) -> void:
 	var fly := SEVERED_FINGER_MODEL.instantiate() as Node3D
 	table_ante_holder.add_child(fly)
-	PSXMaterialHelper.apply_psx_materials(fly, "severed_finger", Color(0.95, 0.90, 0.86, 1.0), 0.45)
+	PSXMaterialHelper.apply_psx_materials(fly, "severed_finger", Color(0.95, 0.90, 0.86, 1.0), 0.10)
+	fly.scale = Vector3.ONE * 0.82
 	fly.global_position = from_world
-	var jar_mouth := finger_jar.global_position + Vector3(0.0, 0.30, 0.0)
-	var apex := from_world.lerp(jar_mouth, 0.5) + Vector3(0.0, 0.18, 0.0)
+	var jar_mouth := finger_jar.drop_point.global_position
+	var apex := from_world.lerp(jar_mouth, 0.5) + Vector3(0.0, 0.16, 0.0)
 	var tw := create_tween()
 	tw.tween_property(fly, "global_position", apex, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(fly, "rotation", Vector3(2.2, 3.8, 1.4), 0.21)
-	tw.tween_property(fly, "global_position", jar_mouth, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.parallel().tween_property(fly, "rotation", Vector3(2.2, 3.8, 1.4), 0.20)
+	tw.tween_property(fly, "global_position", jar_mouth, 0.09).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_callback(fly.queue_free)
 
 
