@@ -44,7 +44,8 @@ var _flash_color: Color = Color.WHITE
 func _ready() -> void:
 	var tex_key := "hand_enemy" if is_enemy else "hand_modular"
 	var fallback_key := "hand_modular" if is_enemy else ""
-	var tint := Color(0.68, 0.66, 0.72, 1.0) if is_enemy else hand_tint
+	var has_custom_enemy_tex := is_enemy and PSXMaterialHelper.try_load_user_texture("hand_enemy") != null
+	var tint := Color.WHITE if has_custom_enemy_tex else (Color(0.68, 0.66, 0.72, 1.0) if is_enemy else hand_tint)
 	_materials = PSXMaterialHelper.apply_psx_materials(
 		model_root,
 		tex_key,
