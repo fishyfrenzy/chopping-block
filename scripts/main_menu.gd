@@ -286,12 +286,12 @@ func _open_modal(which: String) -> void:
 		_modal_body.visible = true
 		_settings_box.visible = false
 		_modal_body.text = (
-			"[b][color=#f2c97d]1. PAY THE ANTE (SELF-CHOP)[/color][/b]\n"
-			+ "Before each round begins, lay your Left Hand on the block and choose which of [b]your own fingers[/b] to sever as the ante.\n\n"
+			"[b][color=#f2c97d]1. PAY THE ANTE INTO THE POT[/color][/b]\n"
+			+ "Before each round begins, lay your Left Hand on the block and sever [b]your own finger(s)[/b] into the Pot Tray beside the chopping block.\n\n"
 			+ "[b][color=#f2c97d]2. RIGHT-HAND ROCK • PAPER • SCISSORS[/color][/b]\n"
-			+ "Throw [b][1] ROCK[/b], [b][2] PAPER[/b], or [b][3] SCISSORS[/b] in Best-of-3 clashes. Every clash you win forces the dealer to sever one of [b]their own fingers[/b] into your Finger Jar.\n\n"
-			+ "[b][color=#f2c97d]3. MEET THE JAR QUOTA & SURVIVE[/color][/b]\n"
-			+ "Hit the round's Jar Quota to advance. Between rounds, spend Jar fingers ([b][R][/b]) to reattach missing digits on your Left Hand — run out of fingers and the house wins.\n\n"
+			+ "Throw [b][1] ROCK[/b], [b][2] PAPER[/b], or [b][3] SCISSORS[/b] in Best-of-3 clashes. Every clash you win forces the dealer to chop one of [b]their own fingers[/b] into the Pot.\n\n"
+			+ "[b][color=#f2c97d]3. WIN THE POT & MEET THE JAR QUOTA[/color][/b]\n"
+			+ "Win the match to dump the entire Pot Tray into your Finger Jar — lose, and the dealer drags the Pot away. Between rounds, grab fingers from your Jar ([b][R][/b]) to twist them back onto your Left Hand.\n\n"
 			+ "[b][color=#d9a679]CONTROLS[/color][/b]\n"
 			+ "• Chop Selection: Hover with Cleaver cursor + Click, or [b][A / D][/b] + [b][SPACE][/b]\n"
 			+ "• Menu / Pause: [b][ESC][/b]   •   Mute: [b][M][/b]   •   Dev Menu: [b][F1 / ~][/b]"
@@ -504,7 +504,7 @@ func _build_ui() -> void:
 	_root.add_child(bottom_bar)
 
 	var left_hint := Label.new()
-	left_hint.text = "CHOPPING BLOCK  •  v0.8.3"
+	left_hint.text = "CHOPPING BLOCK  •  v0.9.0"
 	left_hint.anchor_top = 0.0
 	left_hint.anchor_bottom = 1.0
 	left_hint.offset_left = 26

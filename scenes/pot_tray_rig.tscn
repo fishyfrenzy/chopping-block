@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/pot_tray_rig.gd" id="1_pot_script"]
+
+[node name="PotTrayRig" type="Node3D"]
+script = ExtResource("1_pot_script")

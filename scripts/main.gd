@@ -42,6 +42,7 @@ const SAVE_PATH := "user://chopping_block_save.json"
 @onready var enemy_right_hand: HandController = $PSXViewportContainer/SubViewport/World/EnemyRightHand
 @onready var cleaver_rig: CleaverRig = $PSXViewportContainer/SubViewport/World/CleaverRig
 @onready var finger_jar: FingerJarRig = $PSXViewportContainer/SubViewport/World/FingerJarRig
+@onready var pot_tray: PotTrayRig = $PSXViewportContainer/SubViewport/World/PotTrayRig
 @onready var table_ante_holder: Node3D = $PSXViewportContainer/SubViewport/World/TableAnteFingers
 @onready var impact_light: OmniLight3D = $PSXViewportContainer/SubViewport/World/ImpactLight
 
@@ -376,6 +377,7 @@ func _enter_main_menu(instant: bool = false) -> void:
 	cleaver_rig.visible = false
 	cleaver_rig.snap_to_rest()
 	finger_jar.visible = false
+	pot_tray.visible = false
 	table_ante_holder.visible = false
 	if _blood_splatter_holder != null:
 		_blood_splatter_holder.visible = false
@@ -423,6 +425,7 @@ func _leave_main_menu_to_table() -> void:
 	cleaver_rig.visible = true
 	cleaver_rig.snap_to_rest()
 	finger_jar.visible = true
+	pot_tray.visible = true
 	table_ante_holder.visible = true
 	if _blood_splatter_holder != null:
 		_blood_splatter_holder.visible = true
@@ -913,7 +916,7 @@ func _on_confirm_player_chop() -> void:
 	var fname := _chop_candidates[_chop_selected_idx]
 	var chop_pt := player_left_hand.get_finger_chop_world_pos(fname)
 
-	_show_callout("CHOP!", fname.to_upper() + " SEVERED", Color(1.0, 0.24, 0.24), 0.78)
+	_show_callout("CHOP!", fname.to_upper() + " INTO THE POT", Color(1.0, 0.24, 0.24), 0.78)
 	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
 	audio.play_finger_chop()
 
@@ -938,32 +941,21 @@ func _on_confirm_player_chop() -> void:
 	_anted_this_round += 1
 	_ante_remaining = maxi(_ante_remaining - 1, 0)
 	_update_ui()
-	await get_tree().create_timer(0.28).timeout
+	await get_tree().create_timer(0.32).timeout
 
 	await _continue_player_ante_payment()
 
 
-func _spawn_table_ante_finger(from_world: Vector3, slot_index: int, total_slots: int) -> void:
-	var inst := SEVERED_FINGER_MODEL.instantiate() as Node3D
-	table_ante_holder.add_child(inst)
-	PSXMaterialHelper.apply_psx_materials(inst, "severed_finger", Color(0.95, 0.88, 0.84, 1.0), 0.0)
+func _spawn_table_ante_finger(from_world: Vector3, _slot_index: int, _total_slots: int) -> void:
+	# Every wagered or severed finger goes cleanly into the Pot Tray beside the Chopping Block!
+	pot_tray.add_finger_from_world(from_world)
+	_play_delayed_tray_thud(0.24)
 
-	inst.global_position = from_world
-	inst.rotation = Vector3(randf_range(-0.3, 0.3), randf_range(0.0, TAU), randf_range(-0.2, 0.2))
 
-	# Settle cleanly along the front edge of the Chopping Block (y = 0.048)
-	var spread := 0.044
-	var offset_x := 0.04 + (float(slot_index) - float(total_slots - 1) * 0.5) * spread
-	var target_pos := Vector3(offset_x, 0.048, 0.115 + randf_range(-0.012, 0.012))
-	var target_rot := Vector3(0.0, randf_range(-0.5, 0.5) + PI * 0.5, randf_range(-0.06, 0.06))
-
-	var mid_pos := from_world.lerp(target_pos, 0.5) + Vector3(0.0, 0.09, 0.0)
-	var tw := create_tween()
-	tw.tween_property(inst, "global_position", mid_pos, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(inst, "rotation", target_rot, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.tween_property(inst, "global_position", target_pos, 0.12).set_trans(Tween.TRANS_BOUNCE).set_ease(Tween.EASE_OUT)
-
-	_table_ante_nodes.append(inst)
+func _play_delayed_tray_thud(delay_sec: float) -> void:
+	await get_tree().create_timer(delay_sec).timeout
+	if is_inside_tree():
+		audio.play_finger_select_tick()
 
 
 func _clear_table_ante_meshes() -> void:
@@ -971,6 +963,8 @@ func _clear_table_ante_meshes() -> void:
 		if is_instance_valid(n):
 			n.queue_free()
 	_table_ante_nodes.clear()
+	if pot_tray != null:
+		pot_tray.reset_instant()
 
 
 # ---------------------------------------------------------------------------
@@ -1026,7 +1020,7 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 		player_right_hand.play_win_punch()
 		enemy_right_hand.play_hit_recoil()
 		camera_rig.add_trauma(0.45)
-		_show_callout("CLASH WON!", detail_str + "  —  FOE PAYS A FINGER", Color(0.45, 0.98, 0.68), 1.0)
+		_show_callout("CLASH WON!", detail_str + "  —  FOE PAYS INTO THE POT", Color(0.45, 0.98, 0.68), 1.0)
 		_update_ui()
 		await get_tree().create_timer(0.65).timeout
 		await _play_enemy_self_chop()
@@ -1051,7 +1045,7 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Phase 3: Clash Won — Enemy Chooses & Chops Their Own LEFT HAND Finger!
+# Phase 3: Clash Won — Enemy Chooses & Chops Their Own LEFT HAND Finger into the POT!
 # ---------------------------------------------------------------------------
 
 func _play_enemy_self_chop() -> void:
@@ -1103,17 +1097,14 @@ func _play_enemy_self_chop() -> void:
 	lamp_rig.add_impulse(1.4)
 	_pulse_impact_light(Color(1.0, 0.82, 0.35), 4.8)
 	_trigger_screen_flash(Color(1.0, 0.26, 0.18), 0.55)
-	_show_callout("FOE SEVERED " + chosen_name.to_upper() + "!", "+1 TO YOUR FINGER JAR", Color(0.45, 0.98, 0.68), 1.15)
+	_show_callout("FOE SEVERED " + chosen_name.to_upper() + "!", "+1 TO THE POT", Color(0.45, 0.98, 0.68), 1.15)
 	await _do_hit_stop(0.08)
 
-	_jar_count += 1
-	_total_fingers_won += 1
+	# Toss the dealer's severed finger straight into the Pot Tray!
+	camera_rig.set_focus_look(Vector3(-3.5, 5.5, 0.0), -2.5)
+	pot_tray.add_finger_from_world(sever_pos)
+	_play_delayed_tray_thud(0.24)
 	_update_ui()
-
-	camera_rig.set_focus_look(Vector3(-3.0, 8.0, 0.0), -2.5)
-	_launch_visual_finger_into_jar(sever_pos)
-	finger_jar.drop_finger(0.20)
-	_play_delayed_jar_clink(0.32)
 
 	await get_tree().create_timer(0.42).timeout
 	enemy_right_hand.detach_from_socket()
@@ -1126,21 +1117,6 @@ func _play_enemy_self_chop() -> void:
 
 	await get_tree().create_timer(0.45).timeout
 	await _after_clash_continue()
-
-
-func _launch_visual_finger_into_jar(from_world: Vector3) -> void:
-	var fly := SEVERED_FINGER_MODEL.instantiate() as Node3D
-	table_ante_holder.add_child(fly)
-	PSXMaterialHelper.apply_psx_materials(fly, "severed_finger", Color(0.95, 0.90, 0.86, 1.0), 0.0)
-	fly.scale = Vector3.ONE * 0.82
-	fly.global_position = from_world
-	var jar_mouth := finger_jar.drop_point.global_position
-	var apex := from_world.lerp(jar_mouth, 0.5) + Vector3(0.0, 0.16, 0.0)
-	var tw := create_tween()
-	tw.tween_property(fly, "global_position", apex, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
-	tw.parallel().tween_property(fly, "rotation", Vector3(2.2, 3.8, 1.4), 0.20)
-	tw.tween_property(fly, "global_position", jar_mouth, 0.09).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_callback(fly.queue_free)
 
 
 func _after_clash_continue() -> void:
@@ -1173,38 +1149,24 @@ func _do_hit_stop(real_seconds: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Match End -> Jar Payout / Enemy Sweep -> Between Rounds (Reattach Left Hand)
+# Match End -> Dump Pot into Jar / Enemy Pulls & Dumps Pot -> Between Rounds
 # ---------------------------------------------------------------------------
 
 func _resolve_match_win() -> void:
-	camera_rig.set_focus_look(Vector3(-3.5, 9.5, 0.0), -2.2)
+	camera_rig.set_focus_look(Vector3(-3.5, 9.2, 0.0), -2.2)
 
-	var reclaim_count := _anted_this_round
-	var bonus_trophy := 1
-	var total_drop := reclaim_count + bonus_trophy
+	var pot_count := pot_tray.get_finger_count()
+	_show_callout("MATCH WON!", "DUMPING POT (+%d) INTO YOUR JAR" % pot_count, Color(1.0, 0.86, 0.42), 1.65)
 
-	_show_callout("MATCH WON!", "+%d TO THE JAR" % total_drop, Color(1.0, 0.86, 0.42), 1.45)
-
-	var idx := 0
-	for ante_node in _table_ante_nodes:
-		if is_instance_valid(ante_node):
-			var target := finger_jar.global_position + Vector3(0.0, 0.30, 0.0)
-			var tw := create_tween()
-			tw.tween_property(ante_node, "global_position", target, 0.22).set_delay(float(idx) * 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-			tw.parallel().tween_property(ante_node, "scale", Vector3.ONE * 0.1, 0.22).set_delay(float(idx) * 0.16)
-			tw.tween_callback(ante_node.queue_free)
-		idx += 1
-	_table_ante_nodes.clear()
-
-	for i in range(total_drop):
+	# Physically grab the Pot Tray with your Right Hand, lift it over the Jar, and pour every finger in!
+	await pot_tray.play_dump_into_jar(finger_jar, player_right_hand, func():
 		_jar_count += 1
 		_total_fingers_won += 1
-		finger_jar.drop_finger(0.18 + float(i) * 0.22)
-		_play_delayed_jar_clink(0.32 + float(i) * 0.22)
+		_play_delayed_jar_clink(0.12)
 		camera_rig.add_trauma(0.16)
 		_update_ui()
-
-	await get_tree().create_timer(0.40 + float(total_drop) * 0.22).timeout
+	)
+	_update_ui()
 
 	if _jar_count >= _round_quota:
 		_round_cleared_flag = true
@@ -1219,25 +1181,18 @@ func _resolve_match_win() -> void:
 
 func _resolve_match_loss() -> void:
 	_round_cleared_flag = false
-	camera_rig.reset_focus()
+	camera_rig.set_focus_look(Vector3(-2.5, 4.5, 0.0), -1.5)
+	_show_callout("MATCH LOST", "THE DEALER TAKES THE POT", Color(1.0, 0.30, 0.34), 1.75)
 
-	enemy_right_hand.play_sweep_steal()
-	audio.play_rps_finale(-1)
-	camera_rig.add_trauma(0.75)
-	lamp_rig.add_impulse(1.3)
-	_trigger_screen_flash(Color(0.92, 0.10, 0.12), 0.72)
-	_show_callout("ANTE LOST", "THE DEALER TAKES YOUR FINGERS", Color(1.0, 0.30, 0.34), 1.45)
-
-	for ante_node in _table_ante_nodes:
-		if is_instance_valid(ante_node):
-			var sweep_target := ante_node.global_position + Vector3(randf_range(-0.18, 0.18), 0.02, -0.58)
-			var tw := create_tween()
-			tw.tween_property(ante_node, "global_position", sweep_target, 0.32).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-			tw.parallel().tween_property(ante_node, "rotation:y", ante_node.rotation.y + randf_range(-5.0, 5.0), 0.32)
-			tw.tween_callback(ante_node.queue_free)
-	_table_ante_nodes.clear()
-
-	await get_tree().create_timer(1.15).timeout
+	# Enemy reaches across, pulls the loaded Pot Tray back to their side, dumps all fingers into the dark, and shoves it back!
+	await pot_tray.play_enemy_steal_and_dump(enemy_right_hand, func():
+		audio.play_rps_finale(-1)
+		camera_rig.add_trauma(0.68)
+		lamp_rig.add_impulse(1.2)
+		_trigger_screen_flash(Color(0.92, 0.10, 0.12), 0.65)
+		_update_ui()
+	)
+	_update_ui()
 
 	if player_left_hand.get_attached_count() + _jar_count <= 0:
 		_enter_game_over()
@@ -1393,7 +1348,11 @@ func _update_ui() -> void:
 	score_label.text = "YOU %s   VS   %s FOE" % [_format_pips(_player_score, _wins_needed), _format_pips(_enemy_score, _wins_needed)]
 
 	var quota_met := _jar_count >= _round_quota
-	jar_label.text = "JAR %d / %d  •  L-HAND %d/5" % [_jar_count, _round_quota, player_left_hand.get_attached_count()]
+	var pot_now := pot_tray.get_finger_count() if pot_tray != null else 0
+	if pot_now > 0:
+		jar_label.text = "POT %d  •  JAR %d/%d  •  L-HAND %d/5" % [pot_now, _jar_count, _round_quota, player_left_hand.get_attached_count()]
+	else:
+		jar_label.text = "JAR %d / %d  •  L-HAND %d/5" % [_jar_count, _round_quota, player_left_hand.get_attached_count()]
 	jar_label.modulate = Color(0.45, 0.98, 0.68) if quota_met else Color(0.96, 0.88, 0.72)
 
 	ante_panel.visible = (_phase == Phase.ANTE)

@@ -1,4 +1,4 @@
-[gd_scene load_steps=23 format=3]
+[gd_scene load_steps=24 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Shader" path="res://shaders/psx_postprocess.gdshader" id="2_post"]
@@ -14,6 +14,7 @@
 [ext_resource type="Script" path="res://scripts/audio_manager.gd" id="12_audio"]
 [ext_resource type="Script" path="res://scripts/dev_menu.gd" id="13_dev"]
 [ext_resource type="Script" path="res://scripts/main_menu.gd" id="14_menu"]
+[ext_resource type="PackedScene" path="res://scenes/pot_tray_rig.tscn" id="15_pot_tray"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
 shader = ExtResource("2_post")
@@ -209,7 +210,10 @@ is_enemy = true
 transform = Transform3D(0.9205, 0.2202, -0.3227, -0.2334, 0.9724, 0, 0.3137, 0.0753, 0.9465, 0.29, 0.078, -0.02)
 
 [node name="FingerJarRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("11_jar")]
-transform = Transform3D(1.08, 0, 0, 0, 1.08, 0, 0, 0, 1.08, -0.43, 0.005, 0.04)
+transform = Transform3D(1.08, 0, 0, 0, 1.08, 0, 0, 0, 1.08, -0.46, 0.005, 0.03)
+
+[node name="PotTrayRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("15_pot_tray")]
+transform = Transform3D(0.9962, 0, 0.0872, 0, 1, 0, -0.0872, 0, 0.9962, -0.252, 0.005, 0.045)
 
 [node name="TableAnteFingers" type="Node3D" parent="PSXViewportContainer/SubViewport/World"]
 

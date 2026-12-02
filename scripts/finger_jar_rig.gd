@@ -21,12 +21,16 @@ func _ready() -> void:
 		"",
 		PackedStringArray(["Jar_Glass"])
 	)
+	# Hide the detached metal lid — the Ante Pot Tray now sits in the space beside the Chopping Block
+	var lid_node := jar_model.find_child("Jar_Lid", true, false) as Node3D
+	if lid_node != null:
+		lid_node.visible = false
 	_build_grounded_base_visuals()
 	_build_hollow_jar_collider()
 
 
 func _build_grounded_base_visuals() -> void:
-	# Soft dark contact shadow disks resting cleanly on the desk plane right below the jar & lid
+	# Soft dark contact shadow disk resting cleanly on the desk plane right below the jar
 	var shadow_mat := StandardMaterial3D.new()
 	shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	shadow_mat.albedo_color = Color(0.015, 0.01, 0.008, 0.62)
@@ -44,18 +48,6 @@ func _build_grounded_base_visuals() -> void:
 	jar_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	jar_shadow.position = Vector3(0.0, -0.0032, 0.0)
 	add_child(jar_shadow)
-
-	var lid_shadow := MeshInstance3D.new()
-	var lid_cyl := CylinderMesh.new()
-	lid_cyl.top_radius = 0.075
-	lid_cyl.bottom_radius = 0.075
-	lid_cyl.height = 0.0012
-	lid_cyl.radial_segments = 16
-	lid_shadow.mesh = lid_cyl
-	lid_shadow.material_override = shadow_mat
-	lid_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	lid_shadow.position = Vector3(0.165, -0.0032, 0.035)
-	add_child(lid_shadow)
 
 	# Subtle thick glass foot rim at the bottom of the jar so the base never looks sunk into the desk
 	var rim_mat := StandardMaterial3D.new()
