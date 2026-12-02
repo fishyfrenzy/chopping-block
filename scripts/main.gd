@@ -513,10 +513,30 @@ func _attach_carried_finger_to_right_hand(local_yaw_deg: float = -54.0) -> Node3
 	player_right_hand.model_root.add_child(held)
 	PSXMaterialHelper.apply_psx_materials(held, "severed_finger", Color(0.96, 0.91, 0.86, 1.0), 0.0)
 	held.scale = Vector3.ONE * 1.04
-	# Pinched cleanly at the tips of Right Hand's Thumb & Index, extending forward into view
+	# Pinched cleanly at the tips of Right Hand's Thumb & Index, pre-angled slightly (-28 deg) so it twists into place
 	held.position = CARRIED_FINGER_MODEL_POS
-	held.rotation = Vector3(deg_to_rad(6.0), deg_to_rad(local_yaw_deg), deg_to_rad(20.0))
+	held.rotation = Vector3(deg_to_rad(6.0), deg_to_rad(local_yaw_deg), deg_to_rad(-8.0))
 	return held
+
+
+func _twist_carried_finger_into_stump(held: Node3D, press_pt: Vector3, fwd_dir: Vector3, base_pitch_deg: float, approach_yaw: float) -> void:
+	# 1. Seat the severed base lightly against the bloody stump
+	var seat_rot := Vector3(deg_to_rad(base_pitch_deg), approach_yaw, deg_to_rad(-7.0))
+	var seat_pos := _compute_right_hand_pos_for_carried_finger(press_pt + fwd_dir * 0.005, seat_rot)
+	player_right_hand.move_to_world_transform(seat_pos, seat_rot)
+	await get_tree().create_timer(0.18).timeout
+
+	# Soft fleshy contact tick right before twisting it home
+	audio.play_finger_select_tick()
+
+	# 2. Subtle screw-in twist: gently roll Right Hand wrist (+18 deg) while twisting the finger 28 deg along its bone axis
+	var twist_rot := Vector3(deg_to_rad(base_pitch_deg - 2.0), approach_yaw, deg_to_rad(11.0))
+	var twist_pos := _compute_right_hand_pos_for_carried_finger(press_pt, twist_rot)
+	player_right_hand.move_to_world_transform(twist_pos, twist_rot)
+	if is_instance_valid(held):
+		var tw := create_tween()
+		tw.tween_property(held, "rotation:z", deg_to_rad(20.0), 0.24).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	await get_tree().create_timer(0.24).timeout
 
 
 func _play_menu_reattach_animation() -> void:
@@ -535,15 +555,13 @@ func _play_menu_reattach_animation() -> void:
 
 	# Approach naturally from the right/bottom-right so neither palm nor wrist blocks the bloody stump or pinched finger
 	var approach_yaw := deg_to_rad(56.0)
-	var hover_rot := Vector3(deg_to_rad(-4.0), approach_yaw, 0.0)
-	var press_rot := Vector3(deg_to_rad(-11.0), approach_yaw, 0.0)
+	var hover_rot := Vector3(deg_to_rad(-4.0), approach_yaw, deg_to_rad(-5.0))
 	var start_rot := Vector3(0.0, approach_yaw, 0.0)
 
 	var hover_finger_pt := mid_pos + fwd_dir * 0.024 + Vector3(0.0, 0.048, 0.0)
 	var press_finger_pt := mid_pos + Vector3(0.0, 0.008, 0.0)
 	var offscreen_pos := _compute_right_hand_pos_for_carried_finger(hover_finger_pt + Vector3(0.24, 0.07, 0.08), start_rot)
 	var hover_pos := _compute_right_hand_pos_for_carried_finger(hover_finger_pt, hover_rot)
-	var press_pos := _compute_right_hand_pos_for_carried_finger(press_finger_pt, press_rot)
 
 	# Align the held severed finger parallel to the exact missing digit (Thumb angles outward vs fingers!)
 	var digit_world_yaw := atan2(-fwd_dir.x, -fwd_dir.z)
@@ -561,11 +579,10 @@ func _play_menu_reattach_animation() -> void:
 
 	# 1. Glide in carrying the severed finger clearly pinched between thumb & index right above the bloody stump
 	player_right_hand.move_to_world_transform(hover_pos, hover_rot)
-	await get_tree().create_timer(0.34).timeout
+	await get_tree().create_timer(0.32).timeout
 
-	# 2. Slide & press the severed finger straight back onto the open bloody stump
-	player_right_hand.move_to_world_transform(press_pos, press_rot)
-	await get_tree().create_timer(0.22).timeout
+	# 2. Seat against the bloody stump and subtly twist it into place
+	await _twist_carried_finger_into_stump(held, press_finger_pt, fwd_dir, -10.0, approach_yaw)
 
 	# 3. Wet fleshy snap reattach!
 	if is_instance_valid(held):
@@ -576,12 +593,12 @@ func _play_menu_reattach_animation() -> void:
 	camera_rig.add_trauma(0.24)
 	lamp_rig.add_impulse(0.35)
 	_pulse_impact_light(Color(0.96, 0.45, 0.32), 0.75)
-	await get_tree().create_timer(0.18).timeout
+	await get_tree().create_timer(0.16).timeout
 
 	# 4. Release pinch and pull Right Hand smoothly back out of frame
 	player_right_hand.set_pose(HandController.Pose.IDLE)
 	player_right_hand.move_to_world_transform(offscreen_pos, start_rot)
-	await get_tree().create_timer(0.28).timeout
+	await get_tree().create_timer(0.26).timeout
 
 	if _phase == Phase.MAIN_MENU:
 		player_right_hand.visible = false
@@ -1298,12 +1315,11 @@ func _on_reattach_pressed() -> void:
 	camera_rig.set_focus_look(Vector3(-5.0, 2.5, 0.0), -3.0)
 	await get_tree().create_timer(0.22).timeout
 
-	# 4. Swing across, align inline above the bloody stump on Your Left Hand, and press it right back on!
+	# 4. Swing across, align inline above the bloody stump on Your Left Hand, and subtly twist it into place!
 	slot = player_left_hand.get_finger_reattach_slot(fname)
 	mid_pos = slot["mid_pos"]
 	fwd_dir = slot["fwd_dir"]
-	var place_hover_rot := Vector3(deg_to_rad(-6.0), place_yaw, 0.0)
-	var place_press_rot := Vector3(deg_to_rad(-14.0), place_yaw, 0.0)
+	var place_hover_rot := Vector3(deg_to_rad(-6.0), place_yaw, deg_to_rad(-5.0))
 	var hover_pt := mid_pos + fwd_dir * 0.022 + Vector3(0.0, 0.058, 0.0)
 	var press_pt := mid_pos + Vector3(0.0, 0.010, 0.0)
 
@@ -1313,11 +1329,7 @@ func _on_reattach_pressed() -> void:
 	)
 	await get_tree().create_timer(0.28).timeout
 
-	player_right_hand.move_to_world_transform(
-		_compute_right_hand_pos_for_carried_finger(press_pt, place_press_rot),
-		place_press_rot
-	)
-	await get_tree().create_timer(0.20).timeout
+	await _twist_carried_finger_into_stump(held, press_pt, fwd_dir, -13.0, place_yaw)
 
 	if is_instance_valid(held):
 		held.visible = false
