@@ -125,15 +125,52 @@ def build_cleaver_cursor() -> Image.Image:
     return render_grid(grid, palette, scale=2)
 
 
+def build_menu_finger_icon() -> Image.Image:
+    # 28x14 pixel art: horizontal severed finger pointing RIGHT for the main menu selector bar
+    palette = {
+        "O": (18, 10, 10, 255),
+        "N": (238, 226, 206, 255),
+        "n": (186, 168, 150, 255),
+        "H": (222, 184, 154, 255),
+        "S": (184, 140, 114, 255),
+        "s": (132, 92, 74, 255),
+        "k": (96, 62, 50, 255),
+        "B": (188, 24, 24, 255),
+        "b": (110, 12, 14, 255),
+        "W": (236, 228, 210, 255),
+    }
+
+    grid = [
+        "............................",
+        "............................",
+        "....OOOOOOOOOOOOOOOOOOOOO...",
+        "..OOBBBBBSHHHHHHHHHHHHHHNO..",
+        ".OBBWWBBBSkHHSHkHHSHHHnNNNO.",
+        ".OBWWWBBBSHSSSkHSSSkSHnNNNO.",
+        ".OBWWWBBBSkSSSSSkSSSSSnNNNO.",
+        ".OBBWWBBBSkSSSSSkSSSSSnnNNO.",
+        ".ObbBBBBBsSSsssSSsssSsssHO..",
+        "..OObbOOssssssssssssssssO...",
+        "...ObO..OOOOOOOOOOOOOOOO....",
+        "...OO.......................",
+        "............................",
+        "............................",
+    ]
+    return render_grid(grid, palette, scale=2)
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     finger = build_finger_cursor()
     cleaver = build_cleaver_cursor()
+    menu_finger = build_menu_finger_icon()
     finger.save(OUT_DIR / "cursor_finger.png")
     cleaver.save(OUT_DIR / "cursor_cleaver.png")
-    print(f"Generated cursors in {OUT_DIR}:")
+    menu_finger.save(OUT_DIR / "menu_finger_icon.png")
+    print(f"Generated UI sprites in {OUT_DIR}:")
     print("  - cursor_finger.png", finger.size)
     print("  - cursor_cleaver.png", cleaver.size)
+    print("  - menu_finger_icon.png", menu_finger.size)
 
 
 if __name__ == "__main__":

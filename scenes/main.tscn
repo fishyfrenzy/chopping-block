@@ -1,4 +1,4 @@
-[gd_scene load_steps=22 format=3]
+[gd_scene load_steps=23 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Shader" path="res://shaders/psx_postprocess.gdshader" id="2_post"]
@@ -13,6 +13,7 @@
 [ext_resource type="PackedScene" path="res://scenes/finger_jar_rig.tscn" id="11_jar"]
 [ext_resource type="Script" path="res://scripts/audio_manager.gd" id="12_audio"]
 [ext_resource type="Script" path="res://scripts/dev_menu.gd" id="13_dev"]
+[ext_resource type="Script" path="res://scripts/main_menu.gd" id="14_menu"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
 shader = ExtResource("2_post")
@@ -122,6 +123,9 @@ script = ExtResource("12_audio")
 
 [node name="DevMenu" type="CanvasLayer" parent="."]
 script = ExtResource("13_dev")
+
+[node name="MainMenu" type="CanvasLayer" parent="."]
+script = ExtResource("14_menu")
 
 [node name="PSXViewportContainer" type="SubViewportContainer" parent="."]
 texture_filter = 1

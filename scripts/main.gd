@@ -1,6 +1,7 @@
 extends Node
 
 enum Phase {
+	MAIN_MENU,
 	ANTE,
 	CHOOSE,
 	PLAYER_CHOP_SELECT,
@@ -21,10 +22,13 @@ const CURSOR_FINGER_TEX := preload("res://assets/ui/cursor_finger.png")
 const CURSOR_CLEAVER_TEX := preload("res://assets/ui/cursor_cleaver.png")
 const CURSOR_FINGER_HOTSPOT := Vector2(4, 4)
 const CURSOR_CLEAVER_HOTSPOT := Vector2(14, 34)
+const SAVE_PATH := "user://chopping_block_save.json"
 
 # 3D Scene References
 @onready var audio: AudioManager = $AudioManager
 @onready var dev_menu: DevMenu = $DevMenu
+@onready var main_menu: MainMenu = $MainMenu
+@onready var hud_layer: CanvasLayer = $HUD
 @onready var subviewport_container: SubViewportContainer = $PSXViewportContainer
 @onready var world_root: Node3D = $PSXViewportContainer/SubViewport/World
 @onready var camera_rig: CameraRig = $PSXViewportContainer/SubViewport/World/Camera3D
@@ -69,7 +73,10 @@ const CURSOR_CLEAVER_HOTSPOT := Vector2(14, 34)
 @onready var restart_button: Button = $HUD/BottomBar/GameOverActions/RestartButton
 
 # Core Game State
-var _phase: Phase = Phase.ANTE
+var _phase: Phase = Phase.MAIN_MENU
+var _paused_phase: Phase = Phase.ANTE
+var _has_active_run: bool = false
+var _menu_boot_silent: bool = true
 var _round_num: int = 1
 var _rounds_cleared: int = 0
 var _total_fingers_won: int = 0
@@ -127,10 +134,15 @@ func _ready() -> void:
 	dev_menu.request_drop_jar_finger.connect(_dev_drop_jar_finger)
 	dev_menu.request_restore_fingers.connect(_dev_restore_all_fingers)
 
+	main_menu.selection_changed.connect(_on_menu_selection_changed)
+	main_menu.new_run_requested.connect(_on_menu_new_run)
+	main_menu.continue_requested.connect(_on_menu_continue)
+	main_menu.exit_requested.connect(_on_menu_exit)
+
 	_cursor_finger_tex = _prepare_cursor_texture(CURSOR_FINGER_TEX)
 	_cursor_cleaver_tex = _prepare_cursor_texture(CURSOR_CLEAVER_TEX)
 	_update_cursor()
-	_start_new_run()
+	_enter_main_menu(true)
 
 
 func _exit_tree() -> void:
@@ -236,8 +248,13 @@ func _unhandled_input(event: InputEvent) -> void:
 	if key.keycode == KEY_M:
 		audio.toggle_mute()
 		return
+	if key.keycode == KEY_ESCAPE and _phase != Phase.MAIN_MENU and _phase != Phase.RESOLVING:
+		_enter_main_menu(false)
+		return
 
 	match _phase:
+		Phase.MAIN_MENU:
+			return
 		Phase.ANTE:
 			if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
 				_on_ante_pressed()
@@ -266,11 +283,186 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 # ---------------------------------------------------------------------------
+# Main Menu Staging, Finger Selector Choreography & Save/Continue Persistence
+# ---------------------------------------------------------------------------
+
+func _enter_main_menu(instant: bool = false) -> void:
+	if _has_active_run and _phase != Phase.MAIN_MENU and _phase != Phase.GAME_OVER:
+		_paused_phase = _phase if _phase != Phase.RESOLVING else Phase.ANTE
+		_save_run_state()
+
+	_phase = Phase.MAIN_MENU
+	hud_layer.visible = false
+	if dev_menu != null:
+		if dev_menu.is_menu_open():
+			dev_menu.toggle_menu()
+		dev_menu.visible = false
+
+	# Keep the top-down right-side hand composition pure & unobstructed (hide lamp cage, keep spotlight!)
+	enemy_left_hand.visible = false
+	enemy_right_hand.visible = false
+	player_left_hand.visible = false
+	cleaver_rig.visible = false
+	finger_jar.visible = false
+	table_ante_holder.visible = false
+	if _blood_splatter_holder != null:
+		_blood_splatter_holder.visible = false
+	var lamp_mesh := lamp_rig.get_node_or_null("LampModel") as Node3D
+	if lamp_mesh != null:
+		lamp_mesh.visible = false
+	var lamp_cone := lamp_rig.get_node_or_null("VolumetricLightCone") as Node3D
+	if lamp_cone != null:
+		lamp_cone.visible = false
+
+	player_right_hand.visible = true
+	player_right_hand.detach_from_socket()
+	player_right_hand.clear_finger_highlight()
+	var menu_hand_pos := Vector3(0.095, 0.048, 0.055)
+	var menu_hand_rot := Vector3(0.0, deg_to_rad(-8.0), 0.0)
+	if instant:
+		player_right_hand.snap_to_world_transform(menu_hand_pos, menu_hand_rot)
+	else:
+		player_right_hand.move_to_world_transform(menu_hand_pos, menu_hand_rot)
+	player_right_hand.set_pose(HandController.Pose.MENU_DISPLAY)
+
+	camera_rig.set_menu_mode(true, instant)
+	_menu_boot_silent = instant
+	var can_continue := _has_active_run or FileAccess.file_exists(SAVE_PATH)
+	var start_idx := 1 if (_has_active_run and _paused_phase != Phase.GAME_OVER) else 0
+	main_menu.show_menu(can_continue, start_idx)
+	_menu_boot_silent = false
+
+
+func _leave_main_menu_to_table() -> void:
+	main_menu.hide_menu()
+	hud_layer.visible = true
+	if dev_menu != null:
+		dev_menu.visible = true
+
+	enemy_left_hand.visible = true
+	enemy_right_hand.visible = true
+	player_left_hand.visible = true
+	cleaver_rig.visible = true
+	finger_jar.visible = true
+	table_ante_holder.visible = true
+	if _blood_splatter_holder != null:
+		_blood_splatter_holder.visible = true
+	var lamp_mesh := lamp_rig.get_node_or_null("LampModel") as Node3D
+	if lamp_mesh != null:
+		lamp_mesh.visible = true
+	var lamp_cone := lamp_rig.get_node_or_null("VolumetricLightCone") as Node3D
+	if lamp_cone != null:
+		lamp_cone.visible = true
+
+	player_right_hand.clear_menu_finger()
+	camera_rig.set_menu_mode(false, false)
+
+
+func _on_menu_selection_changed(idx: int) -> void:
+	if _phase != Phase.MAIN_MENU:
+		return
+	# Move Thumb -> Index -> Middle -> Ring -> Pinky in sync with menu selector!
+	player_right_hand.trigger_menu_finger(idx)
+	if not _menu_boot_silent:
+		audio.play_finger_select_tick()
+
+
+func _on_menu_new_run() -> void:
+	_clear_save_file()
+	_has_active_run = true
+	_leave_main_menu_to_table()
+	_start_new_run()
+	_save_run_state()
+
+
+func _on_menu_continue() -> void:
+	if _has_active_run and _paused_phase != Phase.GAME_OVER:
+		_leave_main_menu_to_table()
+		_phase = _paused_phase
+		if _phase == Phase.PLAYER_CHOP_SELECT:
+			player_right_hand.attach_to_socket(cleaver_rig.grip_socket)
+			player_left_hand.move_to_world_transform(Vector3(0.03, 0.048, 0.145), Vector3.ZERO)
+			player_left_hand.set_pose(HandController.Pose.ON_BLOCK)
+			_apply_chop_highlight()
+		else:
+			_reset_all_hands_home()
+			camera_rig.reset_focus()
+		_update_ui()
+		return
+
+	if _load_run_state():
+		_has_active_run = true
+		_leave_main_menu_to_table()
+		_setup_round(_round_num)
+	else:
+		main_menu.show_toast("NO SAVED RUN FOUND")
+
+
+func _on_menu_exit() -> void:
+	if _has_active_run and _phase != Phase.GAME_OVER:
+		_save_run_state()
+	if OS.has_feature("web"):
+		main_menu.show_toast("CLOSE THIS BROWSER TAB TO EXIT")
+		return
+	get_tree().quit()
+
+
+func _save_run_state() -> void:
+	var data := {
+		"round_num": _round_num,
+		"rounds_cleared": _rounds_cleared,
+		"total_fingers_won": _total_fingers_won,
+		"jar_count": _jar_count,
+		"player_left_severed": player_left_hand.get_severed_fingers(),
+		"enemy_left_severed": enemy_left_hand.get_severed_fingers(),
+	}
+	var f := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(data))
+		f.close()
+
+
+func _load_run_state() -> bool:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return false
+	var f := FileAccess.open(SAVE_PATH, FileAccess.READ)
+	if f == null:
+		return false
+	var parsed: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if not (parsed is Dictionary):
+		return false
+	var data := parsed as Dictionary
+	_round_num = maxi(int(data.get("round_num", 1)), 1)
+	_rounds_cleared = int(data.get("rounds_cleared", 0))
+	_total_fingers_won = int(data.get("total_fingers_won", 0))
+	_jar_count = maxi(int(data.get("jar_count", 0)), 0)
+
+	_clear_table_ante_meshes()
+	if _blood_splatter_holder != null:
+		for ch in _blood_splatter_holder.get_children():
+			ch.queue_free()
+	finger_jar.clear_jar()
+	for i in range(_jar_count):
+		finger_jar.drop_finger(float(i) * 0.08)
+
+	player_left_hand.apply_severed_fingers(data.get("player_left_severed", []))
+	enemy_left_hand.apply_severed_fingers(data.get("enemy_left_severed", []))
+	return true
+
+
+func _clear_save_file() -> void:
+	if FileAccess.file_exists(SAVE_PATH):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
+
+
+# ---------------------------------------------------------------------------
 # Run & Round Setup
 # ---------------------------------------------------------------------------
 
 func _start_new_run() -> void:
 	Engine.time_scale = 1.0
+	_has_active_run = true
 	_round_num = 1
 	_rounds_cleared = 0
 	_total_fingers_won = 0
@@ -333,6 +525,7 @@ func _setup_round(round_number: int) -> void:
 		return
 
 	_phase = Phase.ANTE
+	_save_run_state()
 	_update_ui()
 	var bo_text := "BEST OF %d" % (_wins_needed * 2 - 1)
 	_show_callout("ROUND %d" % _round_num, "%s  •  ANTE %d  •  QUOTA %d" % [bo_text, _ante_required, _round_quota], Color(0.96, 0.88, 0.72), 1.9)
@@ -840,6 +1033,8 @@ func _on_continue_pressed() -> void:
 
 func _enter_game_over() -> void:
 	_phase = Phase.GAME_OVER
+	_has_active_run = false
+	_clear_save_file()
 	player_left_hand.set_pose(HandController.Pose.INSPECT)
 	enemy_right_hand.set_pose(HandController.Pose.IDLE)
 	camera_rig.set_focus_look(Vector3(-7.0, 0.0, 0.0), 4.0)

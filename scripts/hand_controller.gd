@@ -12,6 +12,7 @@ enum Pose {
 	ON_BLOCK,
 	GRAB_PIN,
 	HOLD_CLEAVER,
+	MENU_DISPLAY,
 }
 
 const FINGER_ORDER: Array[String] = ["Thumb", "Index", "Middle", "Ring", "Pinky"]
@@ -45,6 +46,8 @@ var _current_pose: Pose = Pose.IDLE
 
 var _highlighted_finger: String = ""
 var _highlight_color: Color = Color(1.0, 0.85, 0.35)
+var _menu_selected_finger: String = ""
+var _menu_finger_impulse: Dictionary = {}
 
 var _time: float = 0.0
 var _target_model_pos: Vector3 = Vector3.ZERO
@@ -128,6 +131,28 @@ func move_to_world_transform(pos: Vector3, rot: Vector3) -> void:
 	_target_world_basis = Basis.from_euler(rot).orthonormalized()
 
 
+func snap_to_world_transform(pos: Vector3, rot: Vector3) -> void:
+	move_to_world_transform(pos, rot)
+	global_transform = Transform3D(_target_world_basis.scaled(_base_scale), _target_world_pos)
+
+
+func trigger_menu_finger(finger_idx: int) -> void:
+	var clamped := clampi(finger_idx, 0, FINGER_ORDER.size() - 1)
+	var fname := FINGER_ORDER[clamped]
+	_menu_selected_finger = fname
+	_menu_finger_impulse[fname] = 1.0
+	# Subtle sympathetic wrist rock toward the moving finger
+	var roll_bias := (float(clamped) - 2.0) * 0.75
+	_impulse_rot += Vector3(deg_to_rad(1.6), 0.0, deg_to_rad(-roll_bias))
+	_impulse_pos += Vector3(0.0, 0.004, 0.0)
+
+
+func clear_menu_finger() -> void:
+	_menu_selected_finger = ""
+	_menu_finger_impulse.clear()
+	clear_finger_highlight()
+
+
 func attach_to_socket(socket: Node3D) -> void:
 	_attached_socket = socket
 	set_pose(Pose.HOLD_CLEAVER)
@@ -155,6 +180,9 @@ func set_pose(pose: Pose) -> void:
 			_target_model_rot = Vector3(0.0, deg_to_rad(-6.0 * side_sign), deg_to_rad(1.2 * side_sign))
 		Pose.ON_BLOCK:
 			_target_model_pos = Vector3(0.0, 0.014, 0.0)
+			_target_model_rot = Vector3(0.0, 0.0, 0.0)
+		Pose.MENU_DISPLAY:
+			_target_model_pos = Vector3(0.0, 0.010, 0.0)
 			_target_model_rot = Vector3(0.0, 0.0, 0.0)
 		Pose.GRAB_PIN:
 			_target_model_pos = Vector3(0.0, 0.022, 0.0)
@@ -358,6 +386,29 @@ func restore_all_fingers() -> void:
 			snode.visible = false
 
 
+func get_severed_fingers() -> Array[String]:
+	var out: Array[String] = []
+	for fname in _severed_stack:
+		if not _attached.get(fname, true):
+			out.append(fname)
+	return out
+
+
+func apply_severed_fingers(severed_list: Array) -> void:
+	restore_all_fingers()
+	for item in severed_list:
+		var fname := str(item)
+		if _attached.has(fname):
+			_attached[fname] = false
+			_severed_stack.append(fname)
+			var fnode := _finger_nodes.get(fname) as Node3D
+			var snode := _stump_nodes.get(fname) as Node3D
+			if fnode != null:
+				fnode.visible = false
+			if snode != null:
+				snode.visible = true
+
+
 func _get_finger_target_angles(fname: String) -> Dictionary:
 	# Note: horizontal splay (py) flips sign on mirrored left hand!
 	var s := -1.0 if is_left_hand else 1.0
@@ -385,6 +436,20 @@ func _get_finger_target_angles(fname: String) -> Dictionary:
 					return {"px": 0.0, "py": -11.0 * s, "dx": -2.0}
 				"Pinky":
 					return {"px": 0.0, "py": -22.0 * s, "dx": -2.0}
+
+		Pose.MENU_DISPLAY:
+			# Clean, expressive top-down splayed hand for the Main Menu!
+			match fname:
+				"Thumb":
+					return {"px": -5.0, "py": 14.0 * s, "dx": -6.0}
+				"Index":
+					return {"px": -6.0, "py": 9.0 * s, "dx": -7.0}
+				"Middle":
+					return {"px": -6.0, "py": 1.0 * s, "dx": -7.0}
+				"Ring":
+					return {"px": -7.0, "py": -8.0 * s, "dx": -8.0}
+				"Pinky":
+					return {"px": -8.0, "py": -17.0 * s, "dx": -9.0}
 
 		Pose.GRAB_PIN:
 			if fname == "Thumb":
@@ -479,6 +544,7 @@ func _process(delta: float) -> void:
 	var phase := (2.6 if is_enemy else 0.0) + (1.35 if is_left_hand else 0.0)
 	var is_resting := (_current_pose == Pose.IDLE or _current_pose == Pose.REST_LEFT)
 	var is_on_block := (_current_pose == Pose.ON_BLOCK)
+	var is_menu := (_current_pose == Pose.MENU_DISPLAY)
 	var missing := get_missing_count()
 
 	# Advance periodic tabletop finger-drumming / nervous flexing wave when resting
@@ -517,6 +583,9 @@ func _process(delta: float) -> void:
 			# Subtle sympathetic palm rock while drumming fingers on the desk
 			idle_roll += sin(_idle_drum_time * 11.0) * deg_to_rad(1.5)
 			breath_y += 0.0022 * absf(sin(_idle_drum_time * 8.5))
+	elif is_menu:
+		breath_y = sin(_time * 1.35) * 0.0022
+		idle_roll = cos(_time * 0.85) * deg_to_rad(1.0)
 	elif is_on_block:
 		# Subtle tense breathing + nervous tremor while waiting under the cleaver!
 		var tremor_scale := 1.0 + float(missing) * 0.32
@@ -532,7 +601,7 @@ func _process(delta: float) -> void:
 
 	# Adrenaline micro-shiver + low-chance random ambient blood spurts from cut stumps
 	# (~1 per minute per cut finger; doubled chance if all 5 fingers are severed!)
-	if missing > 0:
+	if missing > 0 and not is_menu:
 		if is_resting or is_on_block:
 			var shiv := float(missing) * 0.00028
 			breath_x += sin(_time * 27.0 + phase) * shiv
@@ -569,7 +638,20 @@ func _process(delta: float) -> void:
 		var finger_idle_dx := 0.0
 		var finger_idle_py := 0.0
 
-		if is_resting:
+		if is_menu:
+			# Decay snappy twitch impulse when menu selector moves across Thumb -> Pinky
+			var imp := float(_menu_finger_impulse.get(fname, 0.0))
+			if imp > 0.001:
+				imp = maxf(imp - delta * 3.8, 0.0)
+				_menu_finger_impulse[fname] = imp
+			var is_sel := (fname == _menu_selected_finger)
+			var base_wave := sin(_time * 1.55 + float(idx) * 0.75) * 2.2
+			var sel_lift := (11.0 + 2.5 * sin(_time * 4.5)) if is_sel else 0.0
+			var twitch := sin(imp * PI) * 19.0
+			finger_idle_px = base_wave + sel_lift + twitch
+			finger_idle_dx = (sel_lift * 0.55) - (twitch * 0.45)
+			finger_idle_py = (sin(_time * 3.2) * 2.0) if is_sel else (sin(_time * 0.9 + float(idx)) * 0.8)
+		elif is_resting:
 			# Continuous organic finger curl wave + subtle splay breathing
 			var wave := sin(_time * 1.85 + float(idx) * 0.85 + phase)
 			var wave2 := cos(_time * 1.12 + float(idx) * 1.3 + phase * 0.7)
@@ -584,7 +666,6 @@ func _process(delta: float) -> void:
 					if _idle_drum_sequence[step_i] == fname:
 						var local_t := _idle_drum_time - float(step_i) * 0.125
 						if local_t >= 0.0 and local_t <= 0.30:
-							# Smooth lift-up then snappy tap-down envelope
 							var u := local_t / 0.30
 							var tap_env := sin(u * PI)
 							tap_env = pow(tap_env, 0.75)
