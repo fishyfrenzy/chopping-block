@@ -41,6 +41,18 @@ func reset_focus() -> void:
 	set_focus_look(Vector3.ZERO, 0.0)
 
 
+func set_base_fov(new_fov: float) -> void:
+	_base_fov = new_fov
+
+
+func set_base_z(new_z: float) -> void:
+	_base_pos.z = new_z
+
+
+func set_base_y(new_y: float) -> void:
+	_base_pos.y = new_y
+
+
 func _process(delta: float) -> void:
 	_time += delta
 	_trauma = maxf(_trauma - trauma_decay * delta, 0.0)

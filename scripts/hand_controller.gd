@@ -11,6 +11,7 @@ enum Pose {
 	REST_LEFT,
 	ON_BLOCK,
 	GRAB_PIN,
+	HOLD_CLEAVER,
 }
 
 const FINGER_ORDER: Array[String] = ["Thumb", "Index", "Middle", "Ring", "Pinky"]
@@ -25,8 +26,10 @@ const SEVER_ORDER: Array[String] = ["Pinky", "Ring", "Thumb", "Middle", "Index"]
 
 var _home_pos: Vector3
 var _home_rot: Vector3
+var _base_scale: Vector3 = Vector3.ONE
 var _target_world_pos: Vector3
 var _target_world_rot: Vector3
+var _attached_socket: Node3D = null
 
 var _finger_nodes: Dictionary = {}
 var _distal_nodes: Dictionary = {}
@@ -55,6 +58,7 @@ var _flash_color: Color = Color.WHITE
 func _ready() -> void:
 	_home_pos = global_position
 	_home_rot = global_rotation
+	_base_scale = scale
 	_target_world_pos = _home_pos
 	_target_world_rot = _home_rot
 
@@ -107,11 +111,22 @@ func _collect_shader_materials(node: Node) -> Array[ShaderMaterial]:
 
 
 func move_to_world_transform(pos: Vector3, rot: Vector3) -> void:
+	_attached_socket = null
 	_target_world_pos = pos
 	_target_world_rot = rot
 
 
+func attach_to_socket(socket: Node3D) -> void:
+	_attached_socket = socket
+	set_pose(Pose.HOLD_CLEAVER)
+
+
+func detach_from_socket() -> void:
+	_attached_socket = null
+
+
 func return_to_home() -> void:
+	_attached_socket = null
 	_target_world_pos = _home_pos
 	_target_world_rot = _home_rot
 
@@ -127,13 +142,15 @@ func set_pose(pose: Pose) -> void:
 			_target_model_pos = Vector3(0.0, 0.018, 0.0)
 			_target_model_rot = Vector3(deg_to_rad(2.0), deg_to_rad(-10.0 * side_sign), deg_to_rad(4.0 * side_sign))
 		Pose.ON_BLOCK:
-			# Splayed flat palm-down on the chopping block so every finger is super clear!
 			_target_model_pos = Vector3(0.0, 0.014, 0.0)
 			_target_model_rot = Vector3(0.0, 0.0, 0.0)
 		Pose.GRAB_PIN:
-			# Grabbing/pinning the opponent's wrist firmly onto the chopping block
 			_target_model_pos = Vector3(0.0, 0.028, 0.0)
 			_target_model_rot = Vector3(deg_to_rad(-12.0), deg_to_rad(14.0 * side_sign), deg_to_rad(-16.0 * side_sign))
+		Pose.HOLD_CLEAVER:
+			# Zero local offset so palm sits dead-on the Cleaver GripSocket!
+			_target_model_pos = Vector3.ZERO
+			_target_model_rot = Vector3.ZERO
 		Pose.PUMP_FIST:
 			_target_model_pos = Vector3(0.0, 0.048, -0.025)
 			_target_model_rot = Vector3(deg_to_rad(8.0), 0.0, deg_to_rad(-16.0 * side_sign))
@@ -355,6 +372,12 @@ func _get_finger_target_angles(fname: String) -> Dictionary:
 				return {"px": -32.0, "py": -18.0 * s, "dx": -34.0}
 			return {"px": -52.0, "py": 0.0, "dx": -56.0}
 
+		Pose.HOLD_CLEAVER:
+			# Tight hammer-fist gripping the wooden cleaver handle with thumb braced along the spine!
+			if fname == "Thumb":
+				return {"px": -26.0, "py": -22.0 * s, "dx": -34.0}
+			return {"px": -82.0, "py": 0.0, "dx": -92.0}
+
 		Pose.PUMP_FIST, Pose.ROCK:
 			if fname == "Thumb":
 				return {"px": -42.0, "py": -34.0 * s, "dx": -58.0}
@@ -405,14 +428,23 @@ func _get_finger_target_angles(fname: String) -> Dictionary:
 func _process(delta: float) -> void:
 	_time += delta
 
-	# Smooth world-space hand sliding (onto Chopping Block / pinning / returning home)
-	var wt := clampf(delta * 9.5, 0.0, 1.0)
-	global_position = global_position.lerp(_target_world_pos, wt)
-	global_rotation = Vector3(
-		lerp_angle(global_rotation.x, _target_world_rot.x, wt),
-		lerp_angle(global_rotation.y, _target_world_rot.y, wt),
-		lerp_angle(global_rotation.z, _target_world_rot.z, wt)
-	)
+	if _attached_socket != null and is_instance_valid(_attached_socket):
+		# Follow the Cleaver wooden handle socket tightly in 1-to-1 lockstep!
+		var st := clampf(delta * 26.0, 0.0, 1.0)
+		var target_basis := _attached_socket.global_transform.basis.orthonormalized()
+		var cur_basis := global_transform.basis.orthonormalized()
+		var blended_basis := cur_basis.slerp(target_basis, st)
+		global_position = global_position.lerp(_attached_socket.global_position, st)
+		global_transform = Transform3D(blended_basis.scaled(_base_scale), global_position)
+	else:
+		var wt := clampf(delta * 9.5, 0.0, 1.0)
+		global_position = global_position.lerp(_target_world_pos, wt)
+		global_rotation = Vector3(
+			lerp_angle(global_rotation.x, _target_world_rot.x, wt),
+			lerp_angle(global_rotation.y, _target_world_rot.y, wt),
+			lerp_angle(global_rotation.z, _target_world_rot.z, wt)
+		)
+		scale = _base_scale
 
 	# Decay full-hand impact flash
 	if _flash_amount > 0.001:

@@ -116,3 +116,15 @@ static func set_flash(materials: Array[ShaderMaterial], color: Color, amount: fl
 		if smat != null:
 			smat.set_shader_parameter("flash_color", Vector3(color.r, color.g, color.b))
 			smat.set_shader_parameter("flash_amount", clampf(amount, 0.0, 1.0))
+
+
+static func set_jitter_recursive(node: Node, strength: float) -> void:
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh != null:
+			for s in range(mi.mesh.get_surface_count()):
+				var sm := mi.get_surface_override_material(s) as ShaderMaterial
+				if sm != null:
+					sm.set_shader_parameter("jitter_strength", strength)
+	for ch in node.get_children():
+		set_jitter_recursive(ch, strength)

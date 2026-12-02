@@ -6,6 +6,13 @@ const CHOP_WINDUP_STREAM := preload("res://assets/audio/chop_wind_up.mp3")
 const RPS_LOOP_STREAM := preload("res://assets/audio/rps_loop.mp3")
 const RPS_FINALE_STREAM := preload("res://assets/audio/rps_finale.mp3")
 
+const SELECT_NAMES: Array[String] = [
+	"Impact Meat 01 (Fleshy)",
+	"Impact Meat 02 (Fleshy)",
+	"Impact Metal",
+	"Impact Stone",
+	"Impact Wood",
+]
 const SELECT_STREAMS: Array[AudioStream] = [
 	preload("res://assets/audio/select/qubodupImpactMeat01.ogg"),
 	preload("res://assets/audio/select/qubodupImpactMeat02.ogg"),
@@ -13,7 +20,6 @@ const SELECT_STREAMS: Array[AudioStream] = [
 	preload("res://assets/audio/select/qubodupImpactStone.ogg"),
 	preload("res://assets/audio/select/qubodupImpactWood.ogg"),
 ]
-# Volume trim per select clip so all 5 sound evenly punchy
 const SELECT_GAINS_DB: Array[float] = [-2.0, -3.0, 4.0, -5.0, -4.0]
 
 const WET_BREAK_STREAMS: Array[AudioStream] = [
@@ -29,6 +35,11 @@ const WET_BREAK_STREAMS: Array[AudioStream] = [
 	preload("res://assets/audio/wet_break/Wet Break 10.wav"),
 ]
 const WET_BREAK_GAINS_DB: Array[float] = [0.0, -1.5, 4.0, -0.5, 0.5, 2.5, 1.5, 4.0, 4.0, 4.5]
+
+# Default: ONLY the 2 fleshy sounds enabled for finger selection (toggleable live in Dev Menu!)
+var select_enabled: Array[bool] = [true, true, false, false, false]
+var ambience_volume_db: float = -13.0
+var sfx_trim_db: float = 0.0
 
 var _ambience_player: AudioStreamPlayer
 var _windup_player: AudioStreamPlayer
@@ -48,7 +59,7 @@ func _ready() -> void:
 		_ambience_player.stream = amb
 	else:
 		_ambience_player.stream = AMBIENCE_STREAM
-	_ambience_player.volume_db = -13.0
+	_ambience_player.volume_db = ambience_volume_db
 	add_child(_ambience_player)
 
 	_windup_player = AudioStreamPlayer.new()
@@ -78,6 +89,36 @@ func start_ambience() -> void:
 		_ambience_player.play()
 
 
+func set_ambience_volume(db: float) -> void:
+	ambience_volume_db = db
+	if _ambience_player != null:
+		_ambience_player.volume_db = db
+
+
+func set_sfx_trim(db: float) -> void:
+	sfx_trim_db = db
+
+
+func set_select_enabled(index: int, enabled: bool) -> void:
+	if index >= 0 and index < select_enabled.size():
+		select_enabled[index] = enabled
+
+
+func get_enabled_select_names() -> Array[String]:
+	var names: Array[String] = []
+	for i in range(SELECT_NAMES.size()):
+		if select_enabled[i]:
+			names.append(SELECT_NAMES[i])
+	return names
+
+
+func preview_select_sound(index: int) -> void:
+	if index < 0 or index >= SELECT_STREAMS.size():
+		return
+	var gain := SELECT_GAINS_DB[index] - 2.5 + sfx_trim_db
+	_play_one_shot(SELECT_STREAMS[index], gain, 1.0, 0.0)
+
+
 func toggle_mute() -> void:
 	_muted = not _muted
 	var master_idx := AudioServer.get_bus_index("Master")
@@ -96,9 +137,8 @@ func _play_one_shot(stream: AudioStream, volume_db: float = 0.0, pitch: float = 
 
 
 func play_rps_beat(beat_index: int) -> void:
-	# Escalate pitch slightly across beats 1 -> 2 -> 3 for punchy rhythm!
 	_rps_beat_player.stop()
-	_rps_beat_player.volume_db = -3.0 + float(beat_index) * 1.2
+	_rps_beat_player.volume_db = -3.0 + float(beat_index) * 1.2 + sfx_trim_db
 	_rps_beat_player.pitch_scale = 0.96 + float(beat_index) * 0.08
 	_rps_beat_player.play(0.05)
 
@@ -106,18 +146,16 @@ func play_rps_beat(beat_index: int) -> void:
 func play_rps_finale(outcome: int) -> void:
 	_rps_beat_player.stop()
 	var pitch := 1.04 if outcome == 1 else (0.86 if outcome == -1 else 0.96)
-	var vol := -1.0 if outcome != 0 else -4.0
+	var vol := (-1.0 if outcome != 0 else -4.0) + sfx_trim_db
 	_play_one_shot(RPS_FINALE_STREAM, vol, pitch, 0.14)
 
 
 func start_chop_windup() -> void:
-	# Duck ambient track slightly so the tense chop wind-up takes center stage
 	var tw := create_tween()
-	tw.tween_property(_ambience_player, "volume_db", -18.0, 0.25)
+	tw.tween_property(_ambience_player, "volume_db", ambience_volume_db - 5.0, 0.25)
 	_windup_player.stop()
-	_windup_player.volume_db = -7.0
+	_windup_player.volume_db = -7.0 + sfx_trim_db
 	_windup_player.pitch_scale = randf_range(0.96, 1.04)
-	# Skip past leading quiet intro straight into the tension riser
 	_windup_player.play(3.6)
 
 
@@ -125,16 +163,23 @@ func stop_chop_windup() -> void:
 	if _windup_player.playing:
 		_windup_player.stop()
 	var tw := create_tween()
-	tw.tween_property(_ambience_player, "volume_db", -13.0, 0.45)
+	tw.tween_property(_ambience_player, "volume_db", ambience_volume_db, 0.45)
 
 
 func play_finger_select_tick() -> void:
-	var idx := randi() % SELECT_STREAMS.size()
-	if idx == _last_select_idx:
-		idx = (idx + 1) % SELECT_STREAMS.size()
+	var pool: Array[int] = []
+	for i in range(SELECT_STREAMS.size()):
+		if select_enabled[i]:
+			pool.append(i)
+	if pool.is_empty():
+		pool = [0, 1]  # Fallback to fleshy meat sounds if all unchecked
+
+	var idx := pool[randi() % pool.size()]
+	if pool.size() > 1 and idx == _last_select_idx:
+		idx = pool[(pool.find(idx) + 1) % pool.size()]
 	_last_select_idx = idx
-	var gain := SELECT_GAINS_DB[idx] - 3.5
-	_play_one_shot(SELECT_STREAMS[idx], gain, randf_range(0.95, 1.12), 0.0)
+	var gain := SELECT_GAINS_DB[idx] - 3.0 + sfx_trim_db
+	_play_one_shot(SELECT_STREAMS[idx], gain, randf_range(0.94, 1.12), 0.0)
 
 
 func play_finger_chop() -> void:
@@ -143,9 +188,8 @@ func play_finger_chop() -> void:
 	if idx == _last_wet_idx:
 		idx = (idx + 1) % WET_BREAK_STREAMS.size()
 	_last_wet_idx = idx
-	# Heavy wet bone crunch + wood block impact thud layered together!
-	_play_one_shot(WET_BREAK_STREAMS[idx], WET_BREAK_GAINS_DB[idx] + 1.5, randf_range(0.84, 0.98), 0.0)
-	_play_one_shot(SELECT_STREAMS[4], -4.5, randf_range(0.75, 0.88), 0.0)
+	_play_one_shot(WET_BREAK_STREAMS[idx], WET_BREAK_GAINS_DB[idx] + 1.5 + sfx_trim_db, randf_range(0.84, 0.98), 0.0)
+	_play_one_shot(SELECT_STREAMS[4], -4.5 + sfx_trim_db, randf_range(0.75, 0.88), 0.0)
 
 
 func play_finger_reattach() -> void:
@@ -153,11 +197,9 @@ func play_finger_reattach() -> void:
 	if idx == _last_wet_idx:
 		idx = (idx + 1) % WET_BREAK_STREAMS.size()
 	_last_wet_idx = idx
-	# Tighter, higher-pitched wet pop when snapping a finger back onto your Left Hand
-	_play_one_shot(WET_BREAK_STREAMS[idx], WET_BREAK_GAINS_DB[idx] - 2.0, randf_range(1.16, 1.32), 0.0)
+	_play_one_shot(WET_BREAK_STREAMS[idx], WET_BREAK_GAINS_DB[idx] - 2.0 + sfx_trim_db, randf_range(1.16, 1.32), 0.0)
 
 
 func play_jar_drop() -> void:
-	# Crisp high-pitched clink/plop as the severed finger tumbles into the glass jar
-	_play_one_shot(SELECT_STREAMS[2], -5.0, randf_range(1.35, 1.65), 0.0)
-	_play_one_shot(SELECT_STREAMS[0], -10.0, randf_range(1.15, 1.35), 0.0)
+	_play_one_shot(SELECT_STREAMS[2], -5.0 + sfx_trim_db, randf_range(1.35, 1.65), 0.0)
+	_play_one_shot(SELECT_STREAMS[0], -10.0 + sfx_trim_db, randf_range(1.15, 1.35), 0.0)

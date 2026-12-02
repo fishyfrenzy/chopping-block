@@ -20,9 +20,12 @@ const SEVERED_FINGER_MODEL := preload("res://assets/models/severed_finger.glb")
 
 # 3D Scene References
 @onready var audio: AudioManager = $AudioManager
+@onready var dev_menu: DevMenu = $DevMenu
 @onready var subviewport_container: SubViewportContainer = $PSXViewportContainer
+@onready var world_root: Node3D = $PSXViewportContainer/SubViewport/World
 @onready var camera_rig: CameraRig = $PSXViewportContainer/SubViewport/World/Camera3D
 @onready var lamp_rig: LampSway = $PSXViewportContainer/SubViewport/World/OverheadLamp
+@onready var overhead_spot: SpotLight3D = $PSXViewportContainer/SubViewport/World/OverheadLamp/OverheadSpot
 @onready var desk_root: Node3D = $PSXViewportContainer/SubViewport/World/Desk
 @onready var chopping_block: Node3D = $PSXViewportContainer/SubViewport/World/ChoppingBlock
 @onready var player_left_hand: HandController = $PSXViewportContainer/SubViewport/World/PlayerLeftHand
@@ -104,6 +107,12 @@ func _ready() -> void:
 	continue_button.pressed.connect(_on_continue_pressed)
 	restart_button.pressed.connect(_start_new_run)
 
+	dev_menu.setup(subviewport_container, world_root, camera_rig, lamp_rig, overhead_spot, cleaver_rig, audio)
+	dev_menu.request_test_player_chop.connect(_dev_trigger_player_chop)
+	dev_menu.request_test_enemy_chop.connect(_dev_trigger_enemy_chop)
+	dev_menu.request_drop_jar_finger.connect(_dev_drop_jar_finger)
+	dev_menu.request_restore_fingers.connect(_dev_restore_all_fingers)
+
 	_start_new_run()
 
 
@@ -125,6 +134,8 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if dev_menu.is_typing_notes():
+		return
 	if not (event is InputEventKey):
 		return
 	var key := event as InputEventKey
@@ -265,19 +276,20 @@ func _on_ante_pressed() -> void:
 	var to_pay := mini(_ante_required, total_available)
 	_anted_this_round = 0
 
-	# If chopping from Player's Left Hand, slide Left Hand flat onto the Chopping Block!
+	# If chopping from Player's Left Hand, slide Left Hand flat onto the Chopping Block
+	# and have the Enemy's Right Hand physically grab the Cleaver handle!
 	var will_chop_hand := player_left_hand.get_attached_count() > 0
 	if will_chop_hand:
 		player_left_hand.move_to_world_transform(Vector3(0.03, 0.048, 0.145), Vector3.ZERO)
 		player_left_hand.set_pose(HandController.Pose.ON_BLOCK)
-		camera_rig.set_focus_look(Vector3(-6.0, 0.0, 0.0), -5.0)
+		enemy_right_hand.attach_to_socket(cleaver_rig.grip_socket)
+		camera_rig.set_focus_look(Vector3(-5.0, 0.0, 0.0), -4.0)
 		_show_callout("THE DEALER CHOOSES...", "YOUR LEFT HAND ON THE BLOCK", Color(1.0, 0.36, 0.36), 1.1)
 		await get_tree().create_timer(0.42).timeout
 
 	for i in range(to_pay):
 		var spawn_from := Vector3(0.03, 0.05, 0.05)
 		if player_left_hand.get_attached_count() > 0:
-			# Enemy menacingly scans across your remaining Left Hand fingers, then locks onto one!
 			audio.start_chop_windup()
 			var candidates := player_left_hand.get_attached_fingers_screen_order()
 			var chosen_name := candidates[randi() % candidates.size()]
@@ -289,7 +301,7 @@ func _on_ante_pressed() -> void:
 				player_left_hand.highlight_finger(scan_name, Color(1.0, 0.2, 0.18))
 				cleaver_rig.hover_over_target(player_left_hand.get_finger_chop_world_pos(scan_name), true)
 				audio.play_finger_select_tick()
-				await get_tree().create_timer(0.15 if step < scan_steps - 1 else 0.32).timeout
+				await get_tree().create_timer(0.16 if step < scan_steps - 1 else 0.34).timeout
 
 			# CHOP!!
 			var chop_pt := player_left_hand.get_finger_chop_world_pos(chosen_name)
@@ -321,6 +333,9 @@ func _on_ante_pressed() -> void:
 			_update_ui()
 			await get_tree().create_timer(0.20).timeout
 
+	enemy_right_hand.detach_from_socket()
+	enemy_right_hand.return_to_home()
+	enemy_right_hand.set_pose(HandController.Pose.IDLE)
 	cleaver_rig.lift_after_chop()
 	player_left_hand.clear_finger_highlight()
 	player_left_hand.return_to_home()
@@ -448,15 +463,17 @@ func _begin_player_chop_selection() -> void:
 	if enemy_left_hand.get_attached_count() <= 0:
 		enemy_left_hand.restore_all_fingers()
 
-	# Pull & pin the Enemy's Left Hand flat onto the Chopping Block with your Right Hand!
+	# Enemy's Left Hand lays splayed flat on the Chopping Block!
 	enemy_left_hand.move_to_world_transform(Vector3(0.03, 0.048, -0.105), Vector3(0.0, PI, 0.0))
 	enemy_left_hand.set_pose(HandController.Pose.ON_BLOCK)
 
-	player_right_hand.move_to_world_transform(Vector3(0.15, 0.088, -0.095), Vector3(0.0, 0.58, 0.0))
-	player_right_hand.set_pose(HandController.Pose.GRAB_PIN)
+	# Your Left Hand pins the Enemy's wrist on the left side while your Right Hand GRABS THE CLEAVER!
+	player_left_hand.move_to_world_transform(Vector3(-0.08, 0.084, -0.105), Vector3(0.0, -0.45, 0.0))
+	player_left_hand.set_pose(HandController.Pose.GRAB_PIN)
+	player_right_hand.attach_to_socket(cleaver_rig.grip_socket)
 
 	enemy_right_hand.set_pose(HandController.Pose.IDLE)
-	camera_rig.set_focus_look(Vector3(-6.5, 0.5, 0.0), -6.5)
+	camera_rig.set_focus_look(Vector3(-5.5, 0.5, 0.0), -5.5)
 
 	await get_tree().create_timer(0.34).timeout
 
@@ -496,7 +513,7 @@ func _on_confirm_player_chop() -> void:
 	var fname := _chop_candidates[_chop_selected_idx]
 	var chop_pt := enemy_left_hand.get_finger_chop_world_pos(fname)
 
-	# Heavy Cleaver Wind-up & SLAM!!
+	# Heavy Cleaver Wind-up & SLAM (Right Hand holding handle moves 1-to-1!)
 	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
 	audio.play_finger_chop()
 
@@ -510,7 +527,6 @@ func _on_confirm_player_chop() -> void:
 	_show_callout("SEVERED " + fname.to_upper() + "!", "+1 TO THE FINGER JAR", Color(0.45, 0.98, 0.68), 1.15)
 	await _do_hit_stop(0.08)
 
-	# Visual arc from the Chopping Block into the open Finger Jar -> RigidBody3D drop!
 	_jar_count += 1
 	_total_fingers_won += 1
 	_update_ui()
@@ -521,10 +537,13 @@ func _on_confirm_player_chop() -> void:
 	_play_delayed_jar_clink(0.32)
 
 	await get_tree().create_timer(0.42).timeout
+	player_right_hand.detach_from_socket()
 	cleaver_rig.lift_after_chop()
 	enemy_left_hand.clear_finger_highlight()
 	enemy_left_hand.return_to_home()
 	enemy_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	player_left_hand.return_to_home()
+	player_left_hand.set_pose(HandController.Pose.REST_LEFT)
 	player_right_hand.return_to_home()
 	player_right_hand.set_pose(HandController.Pose.IDLE)
 
@@ -786,3 +805,38 @@ func _pulse_impact_light(color: Color, energy: float) -> void:
 	impact_light.light_color = color
 	_impact_light_energy = energy
 	impact_light.light_energy = energy
+
+
+# ---------------------------------------------------------------------------
+# Dev Menu Quick Playtest Triggers
+# ---------------------------------------------------------------------------
+
+func _dev_trigger_player_chop() -> void:
+	if _phase == Phase.RESOLVING:
+		return
+	_phase = Phase.RESOLVING
+	_update_ui()
+	await _begin_player_chop_selection()
+
+
+func _dev_trigger_enemy_chop() -> void:
+	if _phase == Phase.RESOLVING:
+		return
+	if player_left_hand.get_attached_count() <= 0:
+		player_left_hand.restore_all_fingers()
+	_ante_required = 1
+	_phase = Phase.ANTE
+	_on_ante_pressed()
+
+
+func _dev_drop_jar_finger() -> void:
+	_jar_count += 1
+	finger_jar.drop_finger(0.0)
+	_play_delayed_jar_clink(0.16)
+	_update_ui()
+
+
+func _dev_restore_all_fingers() -> void:
+	player_left_hand.restore_all_fingers()
+	enemy_left_hand.restore_all_fingers()
+	_update_ui()

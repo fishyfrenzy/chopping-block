@@ -28,6 +28,14 @@ func _disable_self_shadows(node: Node) -> void:
 		_disable_self_shadows(ch)
 
 
+var _beam_mat: ShaderMaterial = null
+
+
+func set_beam_alpha(alpha: float) -> void:
+	if _beam_mat != null:
+		_beam_mat.set_shader_parameter("beam_color", Color(1.0, 0.84, 0.54, clampf(alpha, 0.0, 0.8)))
+
+
 func _build_volumetric_light_cone() -> void:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -65,12 +73,12 @@ func _build_volumetric_light_cone() -> void:
 	beam_mi.mesh = st.commit()
 	beam_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	var mat := ShaderMaterial.new()
-	mat.shader = VOLUMETRIC_SHADER
-	mat.set_shader_parameter("beam_color", Color(1.0, 0.84, 0.54, 0.28))
-	mat.set_shader_parameter("edge_softness", 1.35)
-	mat.set_shader_parameter("dust_strength", 0.30)
-	beam_mi.material_override = mat
+	_beam_mat = ShaderMaterial.new()
+	_beam_mat.shader = VOLUMETRIC_SHADER
+	_beam_mat.set_shader_parameter("beam_color", Color(1.0, 0.84, 0.54, 0.28))
+	_beam_mat.set_shader_parameter("edge_softness", 1.35)
+	_beam_mat.set_shader_parameter("dust_strength", 0.30)
+	beam_mi.material_override = _beam_mat
 
 	add_child(beam_mi)
 
