@@ -1,4 +1,4 @@
-[gd_scene load_steps=24 format=3]
+[gd_scene load_steps=26 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Shader" path="res://shaders/psx_postprocess.gdshader" id="2_post"]
@@ -15,6 +15,8 @@
 [ext_resource type="Script" path="res://scripts/dev_menu.gd" id="13_dev"]
 [ext_resource type="Script" path="res://scripts/main_menu.gd" id="14_menu"]
 [ext_resource type="PackedScene" path="res://scenes/pot_tray_rig.tscn" id="15_pot_tray"]
+[ext_resource type="PackedScene" path="res://scenes/jewelry_box_rig.tscn" id="16_jewelry_box"]
+[ext_resource type="PackedScene" path="res://scenes/diegetic_odds_rig.tscn" id="17_diegetic_odds"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
 shader = ExtResource("2_post")
@@ -215,6 +217,12 @@ transform = Transform3D(1.08, 0, 0, 0, 1.08, 0, 0, 0, 1.08, -0.46, 0.005, 0.03)
 [node name="PotTrayRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("15_pot_tray")]
 transform = Transform3D(0.9962, 0, 0.0872, 0, 1, 0, -0.0872, 0, 0.9962, -0.252, 0.005, 0.045)
 
+[node name="JewelryBoxRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("16_jewelry_box")]
+transform = Transform3D(0.8829, 0, -0.4695, 0, 1, 0, 0.4695, 0, 0.8829, 0.45, 0.005, 0.14)
+
+[node name="DiegeticOddsRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("17_diegetic_odds")]
+transform = Transform3D(1, 0, 0, 0, 0.9613, 0.2756, 0, -0.2756, 0.9613, 0.03, 0.305, -0.22)
+
 [node name="TableAnteFingers" type="Node3D" parent="PSXViewportContainer/SubViewport/World"]
 
 [node name="ImpactLight" type="OmniLight3D" parent="PSXViewportContainer/SubViewport/World"]
@@ -275,9 +283,9 @@ anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -360.0
-offset_top = -150.0
+offset_top = -22.0
 offset_right = 360.0
-offset_bottom = -50.0
+offset_bottom = 58.0
 grow_horizontal = 2
 grow_vertical = 2
 mouse_filter = 2
@@ -313,6 +321,16 @@ offset_bottom = -18.0
 grow_horizontal = 2
 grow_vertical = 0
 theme = SubResource("Theme_minimal")
+
+[node name="RingPickActions" type="HBoxContainer" parent="HUD/BottomBar"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 1
+
+[node name="EquipRingButton" type="Button" parent="HUD/BottomBar/RingPickActions"]
+layout_mode = 2
+text = "[SPACE / CLICK RING] EQUIP LUCKY RING"
 
 [node name="AnteActions" type="HBoxContainer" parent="HUD/BottomBar"]
 layout_mode = 2
@@ -368,6 +386,11 @@ alignment = 1
 [node name="ReattachButton" type="Button" parent="HUD/BottomBar/BetweenActions"]
 layout_mode = 2
 text = "[R] REATTACH L-HAND (4/5)"
+
+[node name="ReequipRingButton" type="Button" parent="HUD/BottomBar/BetweenActions"]
+visible = false
+layout_mode = 2
+text = "[E] EQUIP LUCKY RING"
 
 [node name="ContinueButton" type="Button" parent="HUD/BottomBar/BetweenActions"]
 layout_mode = 2

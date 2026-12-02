@@ -2,6 +2,7 @@ extends Node
 
 enum Phase {
 	MAIN_MENU,
+	RING_PICK,
 	ANTE,
 	CHOOSE,
 	PLAYER_CHOP_SELECT,
@@ -18,6 +19,7 @@ enum ThrowChoice {
 
 const CHOICE_NAMES: Array[String] = ["ROCK", "PAPER", "SCISSORS"]
 const SEVERED_FINGER_MODEL := preload("res://assets/models/severed_finger.glb")
+const LUCKY_RING_MODEL := preload("res://assets/models/lucky_ring.glb")
 const CURSOR_FINGER_TEX := preload("res://assets/ui/cursor_finger.png")
 const CURSOR_CLEAVER_TEX := preload("res://assets/ui/cursor_cleaver.png")
 const CURSOR_FINGER_HOTSPOT := Vector2(4, 4)
@@ -43,6 +45,8 @@ const SAVE_PATH := "user://chopping_block_save.json"
 @onready var cleaver_rig: CleaverRig = $PSXViewportContainer/SubViewport/World/CleaverRig
 @onready var finger_jar: FingerJarRig = $PSXViewportContainer/SubViewport/World/FingerJarRig
 @onready var pot_tray: PotTrayRig = $PSXViewportContainer/SubViewport/World/PotTrayRig
+@onready var jewelry_box: JewelryBoxRig = $PSXViewportContainer/SubViewport/World/JewelryBoxRig
+@onready var diegetic_odds: DiegeticOddsRig = $PSXViewportContainer/SubViewport/World/DiegeticOddsRig
 @onready var table_ante_holder: Node3D = $PSXViewportContainer/SubViewport/World/TableAnteFingers
 @onready var impact_light: OmniLight3D = $PSXViewportContainer/SubViewport/World/ImpactLight
 
@@ -52,6 +56,9 @@ const SAVE_PATH := "user://chopping_block_save.json"
 @onready var jar_label: Label = $HUD/TopBar/JarLabel
 @onready var center_callout: Label = $HUD/CenterOverlay/CalloutLabel
 @onready var sub_callout: Label = $HUD/CenterOverlay/SubCalloutLabel
+
+@onready var ring_pick_panel: HBoxContainer = $HUD/BottomBar/RingPickActions
+@onready var equip_ring_button: Button = $HUD/BottomBar/RingPickActions/EquipRingButton
 
 @onready var ante_panel: HBoxContainer = $HUD/BottomBar/AnteActions
 @onready var ante_button: Button = $HUD/BottomBar/AnteActions/AnteButton
@@ -68,6 +75,7 @@ const SAVE_PATH := "user://chopping_block_save.json"
 
 @onready var between_panel: HBoxContainer = $HUD/BottomBar/BetweenActions
 @onready var reattach_button: Button = $HUD/BottomBar/BetweenActions/ReattachButton
+@onready var reequip_ring_button: Button = $HUD/BottomBar/BetweenActions/ReequipRingButton
 @onready var continue_button: Button = $HUD/BottomBar/BetweenActions/ContinueButton
 
 @onready var gameover_panel: HBoxContainer = $HUD/BottomBar/GameOverActions
@@ -93,6 +101,11 @@ var _enemy_score: int = 0
 var _jar_count: int = 0
 var _anted_this_round: int = 0
 var _round_cleared_flag: bool = false
+
+# Lucky Ring & Per-Enemy Strategy Probabilities (Rock, Paper, Scissors summing to 100%)
+var _lucky_ring_equipped: bool = false
+var _enemy_probs: Array[int] = [34, 33, 33]
+var _enemy_probs_round: int = -1
 
 # Interactive Finger Selection State (when Player cuts their OWN Left Hand for Ante)
 var _chop_candidates: Array[String] = []
@@ -121,6 +134,8 @@ func _ready() -> void:
 	_blood_splatter_holder.name = "BloodSplatters"
 	world_root.add_child(_blood_splatter_holder)
 
+	equip_ring_button.pressed.connect(_on_equip_lucky_ring)
+	reequip_ring_button.pressed.connect(_on_equip_lucky_ring)
 	ante_button.pressed.connect(_on_ante_pressed)
 	rock_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.ROCK))
 	paper_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.PAPER))
@@ -228,6 +243,29 @@ func _pick_finger_under_mouse(window_pos: Vector2) -> int:
 	return best_idx
 
 
+func _is_mouse_over_jewelry_ring(window_pos: Vector2) -> bool:
+	if jewelry_box == null or not jewelry_box.visible or not jewelry_box.has_lucky_ring() or not jewelry_box.is_open():
+		return false
+	var sv_info := _window_to_subviewport(window_pos)
+	if not sv_info["valid"]:
+		return false
+	var sv_pos: Vector2 = sv_info["pos"]
+	var sv_size: Vector2 = sv_info["size"]
+	var ring_w := jewelry_box.get_ring_world_pos()
+	if camera_rig.is_position_behind(ring_w):
+		return false
+	var screen_pt := camera_rig.unproject_position(ring_w)
+	return sv_pos.distance_to(screen_pt) <= sv_size.y * 0.16
+
+
+func _can_equip_ring_now() -> bool:
+	if _phase == Phase.RING_PICK:
+		return jewelry_box.has_lucky_ring() and player_left_hand.is_finger_attached("Thumb")
+	if _phase == Phase.BETWEEN_ROUNDS:
+		return (not _lucky_ring_equipped) and jewelry_box.has_lucky_ring() and player_left_hand.is_finger_attached("Thumb")
+	return false
+
+
 func _is_mouse_in_menu_hand_circle(window_pos: Vector2) -> bool:
 	var sv_info := _window_to_subviewport(window_pos)
 	if not sv_info["valid"]:
@@ -287,6 +325,17 @@ func _unhandled_input(event: InputEvent) -> void:
 					main_menu.activate_from_hand_click(clicked if clicked >= 0 else main_menu.get_selected_index())
 			return
 
+	# Allow hovering and clicking the Golden Lucky Ring inside the open Jewelry Box!
+	if _can_equip_ring_now() and not dev_menu.is_menu_open():
+		if event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			jewelry_box.set_ring_hovered(_is_mouse_over_jewelry_ring(mm.position))
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and _is_mouse_over_jewelry_ring(mb.position):
+				_on_equip_lucky_ring()
+				return
+
 	# Allow hovering and clicking fingers directly with the Cleaver cursor during Ante self-chop selection
 	if _phase == Phase.PLAYER_CHOP_SELECT and not dev_menu.is_menu_open():
 		if event is InputEventMouseMotion:
@@ -325,6 +374,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	match _phase:
 		Phase.MAIN_MENU:
 			return
+		Phase.RING_PICK:
+			if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER or key.keycode == KEY_E:
+				_on_equip_lucky_ring()
 		Phase.ANTE:
 			if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
 				_on_ante_pressed()
@@ -345,6 +397,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		Phase.BETWEEN_ROUNDS:
 			if key.keycode == KEY_R:
 				_on_reattach_pressed()
+			elif key.keycode == KEY_E and _can_equip_ring_now():
+				_on_equip_lucky_ring()
 			elif key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
 				_on_continue_pressed()
 		Phase.GAME_OVER:
@@ -378,6 +432,8 @@ func _enter_main_menu(instant: bool = false) -> void:
 	cleaver_rig.snap_to_rest()
 	finger_jar.visible = false
 	pot_tray.visible = false
+	jewelry_box.visible = false
+	diegetic_odds.set_active(false, false)
 	table_ante_holder.visible = false
 	if _blood_splatter_holder != null:
 		_blood_splatter_holder.visible = false
@@ -391,6 +447,7 @@ func _enter_main_menu(instant: bool = false) -> void:
 	# Cache active run's severed fingers and show all 5 fingers intact on YOUR LEFT HAND for menu choreography
 	_menu_cached_left_severed = player_left_hand.get_severed_fingers()
 	player_left_hand.restore_all_fingers()
+	player_left_hand.set_ring_visual_hidden_for_menu(true)
 	player_left_hand.visible = true
 	player_left_hand.detach_from_socket()
 	player_left_hand.clear_finger_highlight()
@@ -421,11 +478,15 @@ func _leave_main_menu_to_table() -> void:
 	enemy_left_hand.visible = true
 	enemy_right_hand.visible = true
 	player_left_hand.visible = true
+	player_left_hand.set_ring_visual_hidden_for_menu(false)
 	player_right_hand.visible = true
 	cleaver_rig.visible = true
 	cleaver_rig.snap_to_rest()
 	finger_jar.visible = true
 	pot_tray.visible = true
+	jewelry_box.visible = true
+	diegetic_odds.set_probabilities(_enemy_probs)
+	diegetic_odds.set_active(_lucky_ring_equipped, false)
 	table_ante_holder.visible = true
 	if _blood_splatter_holder != null:
 		_blood_splatter_holder.visible = true
@@ -632,12 +693,18 @@ func _on_menu_continue() -> void:
 	if _has_active_run and _paused_phase != Phase.GAME_OVER:
 		_leave_main_menu_to_table()
 		player_left_hand.apply_severed_fingers(_menu_cached_left_severed)
+		player_left_hand.equip_lucky_ring(_lucky_ring_equipped)
+		diegetic_odds.set_probabilities(_enemy_probs)
+		diegetic_odds.set_active(_lucky_ring_equipped, false)
 		_phase = _paused_phase
 		if _phase == Phase.PLAYER_CHOP_SELECT:
 			player_right_hand.attach_to_socket(cleaver_rig.grip_socket)
 			player_left_hand.move_to_world_transform(Vector3(0.03, 0.048, 0.145), Vector3.ZERO)
 			player_left_hand.set_pose(HandController.Pose.ON_BLOCK)
 			_apply_chop_highlight()
+		elif _phase == Phase.RING_PICK:
+			_enter_ring_pick()
+			return
 		else:
 			_reset_all_hands_home()
 			camera_rig.reset_focus()
@@ -647,7 +714,10 @@ func _on_menu_continue() -> void:
 	if _load_run_state():
 		_has_active_run = true
 		_leave_main_menu_to_table()
-		_setup_round(_round_num)
+		if not _lucky_ring_equipped and _round_num == 1 and _jar_count == 0 and player_left_hand.get_attached_count() == 5:
+			_enter_ring_pick()
+		else:
+			_setup_round(_round_num)
 	else:
 		cleaver_rig.visible = false
 		cleaver_rig.snap_to_rest()
@@ -675,6 +745,9 @@ func _save_run_state() -> void:
 		"rounds_cleared": _rounds_cleared,
 		"total_fingers_won": _total_fingers_won,
 		"jar_count": _jar_count,
+		"lucky_ring_equipped": _lucky_ring_equipped,
+		"enemy_probs": _enemy_probs,
+		"enemy_probs_round": _enemy_probs_round,
 		"player_left_severed": player_left_hand.get_severed_fingers(),
 		"enemy_left_severed": enemy_left_hand.get_severed_fingers(),
 	}
@@ -710,6 +783,21 @@ func _load_run_state() -> bool:
 
 	player_left_hand.apply_severed_fingers(data.get("player_left_severed", []))
 	enemy_left_hand.apply_severed_fingers(data.get("enemy_left_severed", []))
+
+	_lucky_ring_equipped = bool(data.get("lucky_ring_equipped", false)) and player_left_hand.is_finger_attached("Thumb")
+	player_left_hand.equip_lucky_ring(_lucky_ring_equipped)
+	jewelry_box.set_ring_in_box(not _lucky_ring_equipped)
+	jewelry_box.snap_lid(false)
+
+	var saved_probs: Variant = data.get("enemy_probs", [])
+	if saved_probs is Array and (saved_probs as Array).size() == 3:
+		var sp := saved_probs as Array
+		_enemy_probs = [int(sp[0]), int(sp[1]), int(sp[2])]
+		_enemy_probs_round = int(data.get("enemy_probs_round", _round_num))
+	else:
+		_roll_enemy_strategy(_round_num)
+	diegetic_odds.set_probabilities(_enemy_probs)
+	diegetic_odds.set_active(_lucky_ring_equipped, false)
 	return true
 
 
@@ -719,8 +807,38 @@ func _clear_save_file() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Run & Round Setup
+# Run & Round Setup + New-Game Jewelry Box Ring Selection & Enemy Strategy
 # ---------------------------------------------------------------------------
+
+func _roll_enemy_strategy(round_number: int) -> void:
+	# Each Dealer has a distinct, consistent Rock/Paper/Scissors probability strategy summing to 100%!
+	var skew_min := 46 if round_number <= 2 else 40
+	var skew_max := 60 if round_number <= 2 else 54
+	var primary := randi_range(skew_min, skew_max)
+	var rem := 100 - primary
+	var secondary := randi_range(int(round(rem * 0.45)), int(round(rem * 0.72)))
+	var tertiary := rem - secondary
+	if tertiary < 8:
+		var shift := 8 - tertiary
+		tertiary += shift
+		secondary -= shift
+
+	var vals: Array[int] = [primary, secondary, tertiary]
+	vals.shuffle()
+	_enemy_probs = [vals[0], vals[1], vals[2]]
+	_enemy_probs_round = round_number
+	if diegetic_odds != null:
+		diegetic_odds.set_probabilities(_enemy_probs)
+
+
+func _pick_enemy_throw() -> ThrowChoice:
+	var roll := randf() * 100.0
+	if roll < float(_enemy_probs[0]):
+		return ThrowChoice.ROCK
+	elif roll < float(_enemy_probs[0] + _enemy_probs[1]):
+		return ThrowChoice.PAPER
+	return ThrowChoice.SCISSORS
+
 
 func _start_new_run() -> void:
 	Engine.time_scale = 1.0
@@ -731,6 +849,8 @@ func _start_new_run() -> void:
 	_jar_count = 0
 	_anted_this_round = 0
 	_round_cleared_flag = false
+	_lucky_ring_equipped = false
+	_enemy_probs_round = -1
 
 	_clear_table_ante_meshes()
 	if _blood_splatter_holder != null:
@@ -741,13 +861,133 @@ func _start_new_run() -> void:
 	audio.stop_chop_windup()
 
 	player_left_hand.restore_all_fingers()
+	player_left_hand.equip_lucky_ring(false)
 	player_right_hand.restore_all_fingers()
 	enemy_left_hand.restore_all_fingers()
 	enemy_right_hand.restore_all_fingers()
 
+	jewelry_box.reset_with_lucky_ring(false)
+	diegetic_odds.set_active(false, false)
+	_roll_enemy_strategy(1)
+
 	_reset_all_hands_home()
 	camera_rig.reset_focus()
-	_setup_round(_round_num)
+	_enter_ring_pick()
+
+
+func _enter_ring_pick() -> void:
+	_phase = Phase.RING_PICK
+	_wins_needed = 2
+	_ante_required = 1
+	_round_quota = _get_quota_for_round(1)
+	_player_score = 0
+	_enemy_score = 0
+	_update_ui()
+
+	jewelry_box.open_lid(0.42)
+	camera_rig.set_focus_look(Vector3(-4.5, -10.5, 0.0), -4.0)
+	_show_callout("PICK YOUR RING", "LUCKY RING — REVEALS THE DEALER'S ODDS  •  CLICK RING OR [SPACE]", Color(1.0, 0.86, 0.42), 0.0)
+
+
+func _on_equip_lucky_ring() -> void:
+	if not _can_equip_ring_now():
+		return
+	var from_ring_pick := (_phase == Phase.RING_PICK)
+	_phase = Phase.RESOLVING
+	_update_ui()
+
+	jewelry_box.set_ring_hovered(false)
+	if not jewelry_box.is_open():
+		jewelry_box.open_lid(0.22)
+		await get_tree().create_timer(0.22).timeout
+
+	# Lift Player Left Hand into the warm spotlight so the Thumb is ready for the Golden Lucky Ring
+	player_left_hand.move_to_world_transform(Vector3(-0.04, 0.068, 0.22), Vector3(0.0, -0.06, 0.0))
+	player_left_hand.set_pose(HandController.Pose.INSPECT)
+
+	# 1. Reach Right Hand into the open Jewelry Box and pinch the Golden Lucky Ring out!
+	var box_ring_pt := jewelry_box.get_ring_world_pos()
+	var pick_yaw := deg_to_rad(-32.0)
+	var pick_hover_rot := Vector3(deg_to_rad(-8.0), pick_yaw, 0.0)
+	var pick_dip_rot := Vector3(deg_to_rad(-18.0), pick_yaw, 0.0)
+	player_right_hand.set_pose(HandController.Pose.GRAB_PIN)
+	player_right_hand.move_to_world_transform(
+		_compute_right_hand_pos_for_carried_finger(box_ring_pt + Vector3(0.0, 0.075, 0.0), pick_hover_rot),
+		pick_hover_rot
+	)
+	await get_tree().create_timer(0.26).timeout
+
+	player_right_hand.move_to_world_transform(
+		_compute_right_hand_pos_for_carried_finger(box_ring_pt + Vector3(0.0, 0.006, 0.0), pick_dip_rot),
+		pick_dip_rot
+	)
+	await get_tree().create_timer(0.18).timeout
+
+	# Pluck the gleaming Lucky Ring from the velvet cushion!
+	jewelry_box.set_ring_in_box(false)
+	audio.play_jar_drop()
+	var carried_ring := LUCKY_RING_MODEL.instantiate() as Node3D
+	player_right_hand.model_root.add_child(carried_ring)
+	PSXMaterialHelper.apply_psx_materials(carried_ring, "lucky_ring", Color.WHITE, 0.0)
+	carried_ring.position = CARRIED_FINGER_MODEL_POS
+	carried_ring.scale = Vector3.ONE * 1.12
+	carried_ring.rotation = Vector3(deg_to_rad(8.0), deg_to_rad(-24.0), deg_to_rad(18.0))
+
+	# 2. Lift ring out of chest & swing across to Left Hand Thumb
+	player_right_hand.move_to_world_transform(
+		_compute_right_hand_pos_for_carried_finger(box_ring_pt + Vector3(0.0, 0.09, 0.0), pick_hover_rot),
+		pick_hover_rot
+	)
+	camera_rig.set_focus_look(Vector3(-4.0, 1.0, 0.0), -3.5)
+	jewelry_box.close_lid(0.32)
+	await get_tree().create_timer(0.22).timeout
+
+	var thumb_ring_pt := player_left_hand.get_thumb_ring_world_pos()
+	var slip_yaw := deg_to_rad(44.0)
+	var slip_hover_rot := Vector3(deg_to_rad(-6.0), slip_yaw, deg_to_rad(-6.0))
+	var slip_seat_rot := Vector3(deg_to_rad(-12.0), slip_yaw, deg_to_rad(8.0))
+	player_right_hand.move_to_world_transform(
+		_compute_right_hand_pos_for_carried_finger(thumb_ring_pt + Vector3(0.04, 0.045, -0.025), slip_hover_rot),
+		slip_hover_rot
+	)
+	await get_tree().create_timer(0.28).timeout
+
+	# 3. Slide the golden ring snugly onto Left Hand Thumb!
+	player_right_hand.move_to_world_transform(
+		_compute_right_hand_pos_for_carried_finger(thumb_ring_pt, slip_seat_rot),
+		slip_seat_rot
+	)
+	await get_tree().create_timer(0.20).timeout
+
+	if is_instance_valid(carried_ring):
+		carried_ring.visible = false
+		carried_ring.queue_free()
+
+	_lucky_ring_equipped = true
+	player_left_hand.equip_lucky_ring(true)
+	audio.play_finger_select_tick()
+	camera_rig.add_trauma(0.18)
+	_pulse_impact_light(Color(1.0, 0.86, 0.38), 1.8)
+	_show_callout("LUCKY RING EQUIPPED", "DEALER'S ODDS REVEALED  •  PROTECT YOUR THUMB", Color(1.0, 0.88, 0.44), 1.55)
+
+	# Materialize the diegetic 3D Rock / Paper / Scissors odds above the table!
+	diegetic_odds.set_probabilities(_enemy_probs)
+	diegetic_odds.set_active(true, false)
+	await get_tree().create_timer(0.26).timeout
+
+	player_right_hand.return_to_home()
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+	await get_tree().create_timer(0.32).timeout
+
+	if from_ring_pick:
+		_setup_round(1)
+	else:
+		player_left_hand.move_to_world_transform(Vector3(-0.10, 0.06, 0.24), Vector3(0.0, -0.12, 0.0))
+		player_left_hand.set_pose(HandController.Pose.INSPECT)
+		camera_rig.set_focus_look(Vector3(-5.0, 3.5, 0.0), -2.5)
+		_phase = Phase.BETWEEN_ROUNDS
+		_save_run_state()
+		_update_ui()
 
 
 func _reset_all_hands_home() -> void:
@@ -772,6 +1012,13 @@ func _setup_round(round_number: int) -> void:
 	_enemy_score = 0
 	_anted_this_round = 0
 	_round_cleared_flag = false
+
+	# Roll a fresh Dealer strategy whenever entering a new round!
+	if _enemy_probs_round != _round_num:
+		_roll_enemy_strategy(_round_num)
+	diegetic_odds.set_probabilities(_enemy_probs)
+	diegetic_odds.set_active(_lucky_ring_equipped, false)
+	jewelry_box.close_lid(0.28)
 
 	_clear_table_ante_meshes()
 	cleaver_rig.return_to_rest()
@@ -931,6 +1178,14 @@ func _on_confirm_player_chop() -> void:
 			_blood_splatter_holder
 		)
 
+	# If the player chopped their Lucky-Ring Thumb, pop the ring back into the Jewelry Box & flicker out the Odds!
+	if res.get("dropped_ring", false):
+		_lucky_ring_equipped = false
+		var ring_from: Vector3 = res.get("ring_world_pos", sever_pos)
+		jewelry_box.return_ring_from_world(ring_from)
+		diegetic_odds.set_active(false, true)
+		_show_callout("LUCKY RING LOST!", "RETURNED TO JEWELRY BOX", Color(1.0, 0.72, 0.28), 1.45)
+
 	camera_rig.add_trauma(0.78)
 	lamp_rig.add_impulse(1.3)
 	_pulse_impact_light(Color(1.0, 0.14, 0.12), 4.6)
@@ -977,7 +1232,7 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 	_phase = Phase.RESOLVING
 	_update_ui()
 
-	var enemy_choice: ThrowChoice = (randi() % 3) as ThrowChoice
+	var enemy_choice: ThrowChoice = _pick_enemy_throw()
 	camera_rig.set_focus_look(Vector3(-2.5, -2.5, 0.0), -3.2)
 
 	var beat_labels := ["1", "2", "3"]
@@ -1209,6 +1464,8 @@ func _enter_between_rounds() -> void:
 	player_left_hand.move_to_world_transform(Vector3(-0.10, 0.06, 0.24), Vector3(0.0, -0.12, 0.0))
 	player_left_hand.set_pose(HandController.Pose.INSPECT)
 	camera_rig.set_focus_look(Vector3(-5.0, 3.5, 0.0), -2.5)
+	if _can_equip_ring_now():
+		jewelry_box.open_lid(0.32)
 	_update_ui()
 
 
@@ -1307,6 +1564,8 @@ func _on_reattach_pressed() -> void:
 	camera_rig.set_focus_look(Vector3(-5.0, 3.5, 0.0), -2.5)
 
 	_phase = Phase.BETWEEN_ROUNDS
+	if _can_equip_ring_now():
+		jewelry_box.open_lid(0.32)
 	_save_run_state()
 	_update_ui()
 
@@ -1330,6 +1589,7 @@ func _enter_game_over() -> void:
 	_phase = Phase.GAME_OVER
 	_has_active_run = false
 	_clear_save_file()
+	diegetic_odds.set_active(false, false)
 	player_left_hand.set_pose(HandController.Pose.INSPECT)
 	enemy_right_hand.set_pose(HandController.Pose.IDLE)
 	camera_rig.set_focus_look(Vector3(-7.0, 0.0, 0.0), 4.0)
@@ -1355,6 +1615,7 @@ func _update_ui() -> void:
 		jar_label.text = "JAR %d / %d  •  L-HAND %d/5" % [_jar_count, _round_quota, player_left_hand.get_attached_count()]
 	jar_label.modulate = Color(0.45, 0.98, 0.68) if quota_met else Color(0.96, 0.88, 0.72)
 
+	ring_pick_panel.visible = (_phase == Phase.RING_PICK)
 	ante_panel.visible = (_phase == Phase.ANTE)
 	rps_panel.visible = (_phase == Phase.CHOOSE)
 	chop_panel.visible = (_phase == Phase.PLAYER_CHOP_SELECT)
@@ -1369,7 +1630,10 @@ func _update_ui() -> void:
 
 	elif _phase == Phase.PLAYER_CHOP_SELECT and not _chop_candidates.is_empty():
 		var target_name := _chop_candidates[_chop_selected_idx].to_upper()
-		chop_confirm_button.text = "[SPACE] CHOP %s" % target_name
+		if target_name == "THUMB" and _lucky_ring_equipped:
+			chop_confirm_button.text = "[SPACE] CHOP THUMB (LOSES LUCKY RING!)"
+		else:
+			chop_confirm_button.text = "[SPACE] CHOP %s" % target_name
 
 	elif _phase == Phase.BETWEEN_ROUNDS:
 		var missing: int = player_left_hand.get_missing_count()
@@ -1377,6 +1641,7 @@ func _update_ui() -> void:
 		reattach_button.disabled = (_jar_count <= 0)
 		if missing > 0:
 			reattach_button.text = "[R] REATTACH L-HAND (%d/5)" % player_left_hand.get_attached_count()
+		reequip_ring_button.visible = _can_equip_ring_now()
 
 		if _round_cleared_flag:
 			var next_ante := mini(_round_num + 1, 5)

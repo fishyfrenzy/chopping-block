@@ -1176,6 +1176,342 @@ def build_chopping_block():
 
 
 # ---------------------------------------------------------------------------
+# MODEL 8: JEWELRY_BOX (Ornate Heirloom Ring Chest with Hinged Lid + Velvet Slots)
+# ---------------------------------------------------------------------------
+
+def build_jewelry_box():
+    regions: List[UVRegion] = []
+
+    def reg(label, rect, color):
+        r = UVRegion(label, rect, color)
+        regions.append(r)
+        return rect, r
+
+    r_wood_out = reg("CHEST WOOD EXTERIOR", (0.03, 0.03, 0.48, 0.46), (92, 46, 32))
+    r_wood_lid = reg("LID TOP & BEVEL", (0.52, 0.03, 0.97, 0.46), (108, 56, 38))
+    r_velvet = reg("CRIMSON VELVET CUSHION", (0.03, 0.50, 0.48, 0.97), (138, 28, 38))
+    r_brass = reg("BRASS CLASP & TRIM", (0.52, 0.50, 0.97, 0.74), (206, 168, 86))
+    r_silk = reg("INNER LID LINING", (0.52, 0.77, 0.97, 0.97), (186, 152, 126))
+
+    all_wood = {k: r_wood_out for k in ("top", "bottom", "front", "back", "left", "right")}
+    all_lid = {k: r_wood_lid for k in ("top", "bottom", "front", "back", "left", "right")}
+    all_lid["bottom"] = r_silk
+    all_brass = {k: r_brass for k in ("top", "bottom", "front", "back", "left", "right")}
+    all_velvet = {k: r_velvet for k in ("top", "bottom", "front", "back", "left", "right")}
+
+    m_base = MeshData("BoxBase", material_index=0)
+    # 4 sturdy little corner feet + beveled lower plinth
+    for sx in (-1.0, 1.0):
+        for sz in (-1.0, 1.0):
+            add_box(m_base, sx * 0.072, 0.004, sz * 0.050, 0.022, 0.008, 0.022, all_brass)
+
+    # Lower molded base skirt
+    add_tapered_box(
+        m_base,
+        -0.088, 0.088, -0.065, 0.065, 0.006,
+        -0.082, 0.082, -0.060, 0.060, 0.014,
+        all_wood,
+    )
+    # Bottom floor slab
+    add_box(m_base, 0.0, 0.016, 0.0, 0.160, 0.008, 0.116, all_wood)
+    # 4 hollow chest walls (y = 0.014 .. 0.044)
+    add_box(m_base, 0.0, 0.029,  0.054, 0.164, 0.030, 0.012, all_wood)  # Front
+    add_box(m_base, 0.0, 0.029, -0.054, 0.164, 0.030, 0.012, all_wood)  # Back
+    add_box(m_base, -0.076, 0.029, 0.0, 0.012, 0.030, 0.096, all_wood)  # Left
+    add_box(m_base,  0.076, 0.029, 0.0, 0.012, 0.030, 0.096, all_wood)  # Right
+
+    # Ornate front brass escutcheon lock plate + corner trims
+    m_brass = MeshData("BoxBrass", material_index=1)
+    add_box(m_brass, 0.0, 0.032, 0.062, 0.034, 0.018, 0.005, all_brass)
+    add_box(m_brass, 0.0, 0.038, 0.064, 0.012, 0.010, 0.004, all_brass)
+    for sx in (-1.0, 1.0):
+        for sz in (-1.0, 1.0):
+            add_box(m_brass, sx * 0.081, 0.029, sz * 0.059, 0.012, 0.031, 0.012, all_brass)
+
+    # Slotted plush velvet ring cushion inside the base (3 horizontal padded rolls -> 2 crisp ring grooves!)
+    m_cushion = MeshData("BoxCushion", material_index=2)
+    add_box(m_cushion, 0.0, 0.022, 0.0, 0.140, 0.010, 0.096, all_velvet)
+    for zc in (-0.030, 0.0, 0.030):
+        add_tapered_box(
+            m_cushion,
+            -0.069, 0.069, zc - 0.013, zc + 0.013, 0.024,
+            -0.067, 0.067, zc - 0.009, zc + 0.009, 0.036,
+            all_velvet,
+        )
+    m_cushion.smooth_normals(65.0)
+
+    # Hinged Domed Lid (origin at rear hinge (0.0, 0.044, -0.060) so rotation.x opens cleanly!)
+    m_lid = MeshData("BoxLid", material_index=0)
+    # Lid rim frame sitting from z = 0.0 .. +0.120 in lid-local space
+    add_box(m_lid, 0.0, 0.006, 0.060, 0.168, 0.012, 0.122, all_lid)
+    # Beveled domed crown
+    add_tapered_box(
+        m_lid,
+        -0.084, 0.084, 0.000, 0.120, 0.012,
+        -0.068, 0.068, 0.014, 0.106, 0.026,
+        all_lid,
+    )
+    # Recessed inner silk cushion panel on underside of lid
+    m_lid_silk = MeshData("BoxLidSilk", material_index=3)
+    add_box(m_lid_silk, 0.0, 0.0005, 0.060, 0.138, 0.002, 0.094, {k: r_silk for k in ("top", "bottom", "front", "back", "left", "right")})
+
+    # Brass clasp lip & decorative top filigree strip on the lid
+    m_lid_brass = MeshData("BoxLidBrass", material_index=1)
+    add_box(m_lid_brass, 0.0, 0.004, 0.122, 0.022, 0.012, 0.005, all_brass)
+    add_box(m_lid_brass, 0.0, 0.027, 0.060, 0.056, 0.003, 0.024, all_brass)
+    for sx in (-1.0, 1.0):
+        add_box(m_lid_brass, sx * 0.083, 0.006, 0.060, 0.006, 0.013, 0.123, all_brass)
+
+    root = SceneNode("JewelryBox")
+    base_node = SceneNode("Box_Base", m_base)
+    base_node.add_child(SceneNode("Box_Brass", m_brass))
+    base_node.add_child(SceneNode("Box_Cushion", m_cushion))
+    root.add_child(base_node)
+
+    lid_pivot = SceneNode("Box_Lid", m_lid, translation=(0.0, 0.044, -0.060))
+    lid_pivot.add_child(SceneNode("Box_Lid_Silk", m_lid_silk))
+    lid_pivot.add_child(SceneNode("Box_Lid_Brass", m_lid_brass))
+    root.add_child(lid_pivot)
+
+    materials = [
+        {"name": "ChestWood", "baseColorFactor": [0.36, 0.18, 0.12, 1.0], "roughnessFactor": 0.72, "metallicFactor": 0.04},
+        {"name": "ChestBrass", "baseColorFactor": [0.78, 0.62, 0.28, 1.0], "roughnessFactor": 0.36, "metallicFactor": 0.76},
+        {"name": "ChestVelvet", "baseColorFactor": [0.42, 0.06, 0.09, 1.0], "roughnessFactor": 0.96, "metallicFactor": 0.0},
+        {"name": "ChestSilk", "baseColorFactor": [0.76, 0.66, 0.56, 1.0], "roughnessFactor": 0.80, "metallicFactor": 0.0},
+    ]
+    return root, materials, regions
+
+
+# ---------------------------------------------------------------------------
+# MODEL 9: LUCKY_RING (Ornate Golden Signet Ring — fits around Thumb along -Z)
+# ---------------------------------------------------------------------------
+
+def build_lucky_ring():
+    regions: List[UVRegion] = []
+
+    def reg(label, rect, color):
+        r = UVRegion(label, rect, color)
+        regions.append(r)
+        return rect, r
+
+    r_band = reg("GOLD BAND (WRAP)", (0.03, 0.03, 0.62, 0.58), (235, 192, 74))
+    r_bezel = reg("SIGNET BEZEL & CREST", (0.65, 0.03, 0.97, 0.58), (245, 208, 96))
+    r_gem = reg("LUCKY EYE GEM", (0.03, 0.62, 0.97, 0.97), (255, 224, 118))
+
+    m_gold = MeshData("RingGold", material_index=0)
+    # 14-sided torus band lying in the XY plane (hole runs along Z axis so it slips cleanly over a finger!)
+    major_sides = 14
+    minor_sides = 6
+    r_major = 0.0172  # Inner radius ~0.0144 (fits neatly over Thumb radius 0.0135!), outer ~0.020
+    r_minor_r = 0.0028
+    r_minor_z = 0.0046
+
+    rings_pts = []
+    for i in range(major_sides):
+        theta = (2.0 * math.pi * i) / major_sides
+        ct, st = math.cos(theta), math.sin(theta)
+        # Slightly thicken the top signet shoulder (+Y)
+        shoulder = 1.0 + 0.42 * max(0.0, st)
+        loop = []
+        for j in range(minor_sides):
+            phi = (2.0 * math.pi * j) / minor_sides
+            cp, sp = math.cos(phi), math.sin(phi)
+            rr = r_major + cp * r_minor_r * shoulder
+            zz = sp * r_minor_z * shoulder
+            loop.append((ct * rr, st * rr, zz))
+        rings_pts.append(loop)
+
+    for i in range(major_sides):
+        ni = (i + 1) % major_sides
+        u0, u1 = i / major_sides, (i + 1) / major_sides
+        for j in range(minor_sides):
+            nj = (j + 1) % minor_sides
+            v0, v1 = j / minor_sides, (j + 1) / minor_sides
+            m_gold.add_quad(
+                rings_pts[i][j], rings_pts[ni][j], rings_pts[ni][nj], rings_pts[i][nj],
+                rect_uv(r_band[0], u0, v0), rect_uv(r_band[0], u1, v0),
+                rect_uv(r_band[0], u1, v1), rect_uv(r_band[0], u0, v1),
+                uv_region=r_band[1],
+            )
+
+    # Raised octagonal-feel golden signet bezel atop +Y
+    all_bezel = {k: r_bezel for k in ("top", "bottom", "front", "back", "left", "right")}
+    add_tapered_box(
+        m_gold,
+        -0.0085, 0.0085, -0.0085, 0.0085, 0.0175,
+        -0.0068, 0.0068, -0.0068, 0.0068, 0.0242,
+        all_bezel,
+    )
+    m_gold.smooth_normals(68.0)
+
+    # Gleaming faceted fortune gem inset atop the bezel
+    m_gem = MeshData("RingGem", material_index=1)
+    all_gem = {k: r_gem for k in ("top", "bottom", "front", "back", "left", "right")}
+    add_tapered_box(
+        m_gem,
+        -0.0052, 0.0052, -0.0052, 0.0052, 0.0238,
+        -0.0028, 0.0028, -0.0028, 0.0028, 0.0272,
+        all_gem,
+    )
+
+    root = SceneNode("LuckyRing")
+    root.add_child(SceneNode("Ring_Band", m_gold))
+    root.add_child(SceneNode("Ring_Gem", m_gem))
+
+    materials = [
+        {"name": "LuckyGold", "baseColorFactor": [0.96, 0.78, 0.28, 1.0], "roughnessFactor": 0.28, "metallicFactor": 0.88, "emissiveFactor": [0.18, 0.13, 0.03]},
+        {"name": "LuckyGem", "baseColorFactor": [1.0, 0.90, 0.45, 1.0], "roughnessFactor": 0.16, "metallicFactor": 0.20, "emissiveFactor": [0.55, 0.42, 0.12]},
+    ]
+    return root, materials, regions
+
+
+# ---------------------------------------------------------------------------
+# MODELS 10-12: DIEGETIC 3D RPS TOTEM ICONS (Rock, Paper, Scissors)
+# ---------------------------------------------------------------------------
+
+def build_rps_icon_rock():
+    regions: List[UVRegion] = []
+    r_stone = UVRegion("CRAGGY STONE ROCK", (0.04, 0.04, 0.96, 0.96), (178, 162, 134))
+    regions.append(r_stone)
+
+    m_rock = MeshData("RockTotem", material_index=0)
+    # Chunky faceted PSX craggy boulder built from stacked asymmetric octagons
+    rings = [
+        (-0.022, 0.006, 0.006, 0.000),
+        (-0.015, 0.021, 0.018, -0.002),
+        (-0.002, 0.026, 0.024,  0.001),
+        ( 0.012, 0.022, 0.020,  0.002),
+        ( 0.022, 0.010, 0.009, -0.001),
+    ]
+    sides = 7
+    ring_pts = []
+    for ri, (y, rx, rz, xoff) in enumerate(rings):
+        pts = []
+        for i in range(sides):
+            ang = (2.0 * math.pi * i) / sides + ri * 0.24
+            jitter = 1.0 + 0.14 * math.sin(i * 2.7 + ri * 1.9)
+            pts.append((math.cos(ang) * rx * jitter + xoff, y, math.sin(ang) * rz * jitter))
+        ring_pts.append(pts)
+
+    for ri in range(len(rings) - 1):
+        v0, v1 = ri / (len(rings) - 1), (ri + 1) / (len(rings) - 1)
+        for i in range(sides):
+            ni = (i + 1) % sides
+            u0, u1 = i / sides, (i + 1) / sides
+            m_rock.add_quad(
+                ring_pts[ri][i], ring_pts[ri][ni], ring_pts[ri + 1][ni], ring_pts[ri + 1][i],
+                rect_uv(r_stone.rect, u0, v0), rect_uv(r_stone.rect, u1, v0),
+                rect_uv(r_stone.rect, u1, v1), rect_uv(r_stone.rect, u0, v1),
+                uv_region=r_stone,
+            )
+    # Cap top & bottom
+    bot_c = (0.0, -0.025, 0.0)
+    top_c = (0.0,  0.026, 0.0)
+    for i in range(sides):
+        ni = (i + 1) % sides
+        m_rock.add_tri(bot_c, ring_pts[0][ni], ring_pts[0][i], rect_uv(r_stone.rect, 0.5, 0.05), rect_uv(r_stone.rect, 0.6, 0.15), rect_uv(r_stone.rect, 0.4, 0.15), uv_region=r_stone)
+        m_rock.add_tri(top_c, ring_pts[-1][i], ring_pts[-1][ni], rect_uv(r_stone.rect, 0.5, 0.95), rect_uv(r_stone.rect, 0.4, 0.85), rect_uv(r_stone.rect, 0.6, 0.85), uv_region=r_stone)
+
+    root = SceneNode("RPSIconRock")
+    root.add_child(SceneNode("Rock_Mesh", m_rock))
+    materials = [
+        {"name": "RockTotemMat", "baseColorFactor": [0.80, 0.72, 0.56, 1.0], "roughnessFactor": 0.78, "metallicFactor": 0.12, "emissiveFactor": [0.16, 0.13, 0.07]},
+    ]
+    return root, materials, regions
+
+
+def build_rps_icon_paper():
+    regions: List[UVRegion] = []
+    r_page = UVRegion("PARCHMENT SCROLL SHEET", (0.04, 0.04, 0.68, 0.96), (234, 218, 184))
+    r_seal = UVRegion("CRIMSON WAX SEAL", (0.72, 0.04, 0.96, 0.96), (176, 42, 46))
+    regions.extend([r_page, r_seal])
+
+    m_paper = MeshData("PaperTotem", material_index=0)
+    # Gently S-curved vertical parchment sheet (visible cleanly from front & back)
+    segs_y = 6
+    w = 0.044
+    h = 0.054
+    thick = 0.0036
+    all_page = {k: (r_page.rect, r_page) for k in ("top", "bottom", "front", "back", "left", "right")}
+    for s in range(segs_y):
+        t0, t1 = s / segs_y, (s + 1) / segs_y
+        y0, y1 = -h * 0.5 + t0 * h, -h * 0.5 + t1 * h
+        z0 = math.sin(t0 * math.pi * 1.45) * 0.0065
+        z1 = math.sin(t1 * math.pi * 1.45) * 0.0065
+        add_tapered_box(
+            m_paper,
+            -w * 0.5, w * 0.5, z0 - thick * 0.5, z0 + thick * 0.5, y0,
+            -w * 0.5, w * 0.5, z1 - thick * 0.5, z1 + thick * 0.5, y1,
+            all_page,
+        )
+    # Curled top & bottom scroll dowels
+    add_box(m_paper, 0.0,  h * 0.5 + 0.002, math.sin(1.45 * math.pi) * 0.0065, w + 0.008, 0.008, 0.009, all_page)
+    add_box(m_paper, 0.0, -h * 0.5 - 0.002, 0.0, w + 0.008, 0.008, 0.009, all_page)
+
+    # Raised wax seal stamp on the front center
+    m_seal = MeshData("PaperSeal", material_index=1)
+    all_seal = {k: (r_seal.rect, r_seal) for k in ("top", "bottom", "front", "back", "left", "right")}
+    add_box(m_seal, 0.0, -0.004, 0.0072, 0.014, 0.014, 0.005, all_seal)
+
+    root = SceneNode("RPSIconPaper")
+    root.add_child(SceneNode("Paper_Sheet", m_paper))
+    root.add_child(SceneNode("Paper_Seal", m_seal))
+    materials = [
+        {"name": "PaperTotemMat", "baseColorFactor": [0.95, 0.88, 0.72, 1.0], "roughnessFactor": 0.82, "metallicFactor": 0.02, "emissiveFactor": [0.22, 0.18, 0.10]},
+        {"name": "PaperSealMat", "baseColorFactor": [0.76, 0.16, 0.18, 1.0], "roughnessFactor": 0.55, "metallicFactor": 0.08, "emissiveFactor": [0.22, 0.04, 0.04]},
+    ]
+    return root, materials, regions
+
+
+def build_rps_icon_scissors():
+    regions: List[UVRegion] = []
+    r_blade = UVRegion("STEEL SHEAR BLADES", (0.04, 0.04, 0.54, 0.96), (204, 212, 222))
+    r_handle = UVRegion("BRASS HANDLES & PIVOT", (0.58, 0.04, 0.96, 0.96), (214, 174, 84))
+    regions.extend([r_blade, r_handle])
+
+    all_blade = {k: (r_blade.rect, r_blade) for k in ("top", "bottom", "front", "back", "left", "right")}
+    all_handle = {k: (r_handle.rect, r_handle) for k in ("top", "bottom", "front", "back", "left", "right")}
+
+    def make_half(side: float):
+        m_b = MeshData(f"ShearBlade_{'L' if side < 0 else 'R'}", material_index=0)
+        # Tapered sharp blade extending upward (+Y)
+        add_tapered_box(
+            m_b,
+            -0.0045, 0.0045, -0.0022, 0.0022, -0.004,
+            -0.0014, 0.0014, -0.0014, 0.0014,  0.032,
+            all_blade,
+        )
+        # Brass finger-loop handle below pivot (-Y) built as a chunky rectangular ring
+        m_h = MeshData(f"ShearHandle_{'L' if side < 0 else 'R'}", material_index=1)
+        add_box(m_h, 0.0, -0.008, 0.0, 0.006, 0.010, 0.0045, all_handle)
+        add_box(m_h, -0.007, -0.019, 0.0, 0.004, 0.016, 0.0045, all_handle)
+        add_box(m_h,  0.007, -0.019, 0.0, 0.004, 0.016, 0.0045, all_handle)
+        add_box(m_h,  0.0,   -0.012, 0.0, 0.018, 0.004, 0.0045, all_handle)
+        add_box(m_h,  0.0,   -0.026, 0.0, 0.018, 0.004, 0.0045, all_handle)
+        half = SceneNode(
+            f"ShearHalf_{'L' if side < 0 else 'R'}",
+            m_b,
+            translation=(0.0, 0.0, side * 0.0024),
+            rotation_euler=(0.0, 0.0, side * 0.36),
+        )
+        half.add_child(SceneNode(f"ShearHandle_{'L' if side < 0 else 'R'}", m_h))
+        return half
+
+    m_pivot = MeshData("ShearPivot", material_index=1)
+    add_box(m_pivot, 0.0, 0.0, 0.0, 0.007, 0.007, 0.010, all_handle)
+
+    root = SceneNode("RPSIconScissors")
+    root.add_child(make_half(-1.0))
+    root.add_child(make_half(1.0))
+    root.add_child(SceneNode("Shear_Pivot", m_pivot))
+    materials = [
+        {"name": "ScissorsBladeMat", "baseColorFactor": [0.88, 0.90, 0.94, 1.0], "roughnessFactor": 0.32, "metallicFactor": 0.82, "emissiveFactor": [0.16, 0.17, 0.20]},
+        {"name": "ScissorsBrassMat", "baseColorFactor": [0.90, 0.72, 0.30, 1.0], "roughnessFactor": 0.38, "metallicFactor": 0.76, "emissiveFactor": [0.20, 0.15, 0.05]},
+    ]
+    return root, materials, regions
+
+
+# ---------------------------------------------------------------------------
 # GLB 2.0 & OBJ & UV PNG Exporters
 # ---------------------------------------------------------------------------
 
@@ -1438,6 +1774,11 @@ def main():
         ("overhead_lamp", build_overhead_lamp, True),
         ("cleaver", build_cleaver, True),
         ("chopping_block", build_chopping_block, True),
+        ("jewelry_box", build_jewelry_box, True),
+        ("lucky_ring", build_lucky_ring, True),
+        ("rps_icon_rock", build_rps_icon_rock, True),
+        ("rps_icon_paper", build_rps_icon_paper, True),
+        ("rps_icon_scissors", build_rps_icon_scissors, True),
     ]
 
     print("Generating CHOPPING BLOCK PSX/PS2 3D Assets + UV Templates...")

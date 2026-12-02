@@ -17,6 +17,7 @@ enum Pose {
 
 const FINGER_ORDER: Array[String] = ["Thumb", "Index", "Middle", "Ring", "Pinky"]
 const SEVER_ORDER: Array[String] = ["Pinky", "Ring", "Thumb", "Middle", "Index"]
+const LUCKY_RING_MODEL := preload("res://assets/models/lucky_ring.glb")
 
 @export var is_enemy: bool = false
 @export var is_left_hand: bool = false
@@ -40,6 +41,9 @@ var _finger_pop_scale: Dictionary = {}
 var _finger_materials: Dictionary = {}
 var _attached: Dictionary = {}
 var _severed_stack: Array[String] = []
+
+var _thumb_ring_node: Node3D = null
+var _lucky_ring_equipped: bool = false
 
 var _all_materials: Array[ShaderMaterial] = []
 var _current_pose: Pose = Pose.IDLE
@@ -105,6 +109,17 @@ func _ready() -> void:
 			_finger_rest_rot[fname] = Vector3.ZERO
 		if snode != null:
 			snode.visible = false
+
+	# Mount the wearable Golden Lucky Ring snugly around the Thumb proximal phalanx (hidden until equipped)
+	var thumb_node := _finger_nodes.get("Thumb") as Node3D
+	if thumb_node != null and not is_enemy:
+		_thumb_ring_node = LUCKY_RING_MODEL.instantiate() as Node3D
+		_thumb_ring_node.name = "EquippedLuckyRing"
+		thumb_node.add_child(_thumb_ring_node)
+		PSXMaterialHelper.apply_psx_materials(_thumb_ring_node, "lucky_ring", Color.WHITE, 0.0)
+		_thumb_ring_node.position = Vector3(0.0, 0.0, -0.015)
+		_thumb_ring_node.scale = Vector3.ONE * 0.90
+		_thumb_ring_node.visible = false
 
 	set_pose(Pose.REST_LEFT if is_left_hand else Pose.IDLE)
 
@@ -306,12 +321,48 @@ func get_missing_count() -> int:
 	return FINGER_ORDER.size() - get_attached_count()
 
 
+func is_finger_attached(fname: String) -> bool:
+	return bool(_attached.get(fname, false))
+
+
+func equip_lucky_ring(equipped: bool) -> void:
+	_lucky_ring_equipped = equipped and is_finger_attached("Thumb")
+	if _thumb_ring_node != null:
+		_thumb_ring_node.visible = _lucky_ring_equipped
+
+
+func set_ring_visual_hidden_for_menu(hide_visual: bool) -> void:
+	if _thumb_ring_node != null:
+		_thumb_ring_node.visible = (false if hide_visual else _lucky_ring_equipped)
+
+
+func has_lucky_ring() -> bool:
+	return _lucky_ring_equipped
+
+
+func get_thumb_ring_world_pos() -> Vector3:
+	if _thumb_ring_node != null:
+		return _thumb_ring_node.global_position
+	var thumb_node := _finger_nodes.get("Thumb") as Node3D
+	if thumb_node != null:
+		return thumb_node.to_global(Vector3(0.0, 0.0, -0.017))
+	return global_position + Vector3(0.0, 0.02, 0.0)
+
+
 func sever_specific_finger(fname: String) -> Dictionary:
 	if not _attached.get(fname, false):
 		return {"severed": false, "name": "", "world_pos": global_position}
 
 	if _highlighted_finger == fname:
 		clear_finger_highlight()
+
+	var dropped_ring := false
+	var ring_world_pos := get_thumb_ring_world_pos()
+	if fname == "Thumb" and _lucky_ring_equipped:
+		dropped_ring = true
+		_lucky_ring_equipped = false
+		if _thumb_ring_node != null:
+			_thumb_ring_node.visible = false
 
 	_attached[fname] = false
 	_severed_stack.append(fname)
@@ -333,6 +384,8 @@ func sever_specific_finger(fname: String) -> Dictionary:
 		"world_pos": world_pos,
 		"stump_node": snode,
 		"spurt_dir": spurt_dir,
+		"dropped_ring": dropped_ring,
+		"ring_world_pos": ring_world_pos,
 	}
 
 
