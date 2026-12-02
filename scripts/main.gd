@@ -20,7 +20,7 @@ const SEVERED_FINGER_MODEL := preload("res://assets/models/severed_finger.glb")
 const CURSOR_FINGER_TEX := preload("res://assets/ui/cursor_finger.png")
 const CURSOR_CLEAVER_TEX := preload("res://assets/ui/cursor_cleaver.png")
 const CURSOR_FINGER_HOTSPOT := Vector2(4, 4)
-const CURSOR_CLEAVER_HOTSPOT := Vector2(4, 16)
+const CURSOR_CLEAVER_HOTSPOT := Vector2(14, 34)
 
 # 3D Scene References
 @onready var audio: AudioManager = $AudioManager
@@ -76,6 +76,8 @@ var _total_fingers_won: int = 0
 
 var _wins_needed: int = 2
 var _ante_required: int = 1
+var _ante_total_to_pay: int = 0
+var _ante_remaining: int = 0
 var _round_quota: int = 3
 
 var _player_score: int = 0
@@ -84,7 +86,7 @@ var _jar_count: int = 0
 var _anted_this_round: int = 0
 var _round_cleared_flag: bool = false
 
-# Interactive Finger Selection State (when Player chops Enemy's hand)
+# Interactive Finger Selection State (when Player cuts their OWN Left Hand for Ante)
 var _chop_candidates: Array[String] = []
 var _chop_selected_idx: int = 0
 
@@ -188,7 +190,7 @@ func _pick_finger_under_mouse(window_pos: Vector2) -> int:
 	var best_idx := -1
 	var best_dist := float(sv.size.x) * 0.065
 	for i in range(_chop_candidates.size()):
-		var wpos := enemy_left_hand.get_finger_chop_world_pos(_chop_candidates[i])
+		var wpos := player_left_hand.get_finger_chop_world_pos(_chop_candidates[i])
 		if camera_rig.is_position_behind(wpos):
 			continue
 		var screen_pt := camera_rig.unproject_position(wpos)
@@ -351,7 +353,7 @@ func _get_quota_for_round(r: int) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Phase 1: Ante — Enemy Selects & Chops Your LEFT HAND Finger(s)!
+# Phase 1: Ante — YOU Choose & Chop Your Own LEFT HAND Finger(s)!
 # ---------------------------------------------------------------------------
 
 func _on_ante_pressed() -> void:
@@ -366,78 +368,32 @@ func _on_ante_pressed() -> void:
 	_phase = Phase.RESOLVING
 	_update_ui()
 
-	var to_pay := mini(_ante_required, total_available)
+	_ante_total_to_pay = mini(_ante_required, total_available)
+	_ante_remaining = _ante_total_to_pay
 	_anted_this_round = 0
 
-	# If chopping from Player's Left Hand, slide Left Hand flat onto the Chopping Block
-	# and have the Enemy's Right Hand physically grab the Cleaver handle!
-	var will_chop_hand := player_left_hand.get_attached_count() > 0
-	if will_chop_hand:
-		player_left_hand.move_to_world_transform(Vector3(0.03, 0.048, 0.145), Vector3.ZERO)
-		player_left_hand.set_pose(HandController.Pose.ON_BLOCK)
-		enemy_right_hand.attach_to_socket(cleaver_rig.grip_socket)
-		camera_rig.set_focus_look(Vector3(-5.0, 0.0, 0.0), -4.0)
-		_show_callout("THE DEALER CHOOSES...", "YOUR LEFT HAND ON THE BLOCK", Color(1.0, 0.36, 0.36), 1.1)
-		await get_tree().create_timer(0.42).timeout
+	await _continue_player_ante_payment()
 
-	for i in range(to_pay):
-		var spawn_from := Vector3(0.03, 0.05, 0.05)
-		if player_left_hand.get_attached_count() > 0:
-			var candidates := player_left_hand.get_attached_fingers_screen_order()
-			var chosen_name := candidates[randi() % candidates.size()]
-			var scan_steps := mini(candidates.size() + 2, 6)
-			var prev_scan_name := ""
-			for step in range(scan_steps):
-				var scan_name := candidates[step % candidates.size()]
-				if step == scan_steps - 1:
-					scan_name = chosen_name
-				player_left_hand.highlight_finger(scan_name, Color(1.0, 0.2, 0.18))
-				cleaver_rig.hover_over_target(player_left_hand.get_finger_chop_world_pos(scan_name), true)
-				if scan_name != prev_scan_name:
-					audio.play_finger_select_tick()
-					prev_scan_name = scan_name
-				await get_tree().create_timer(0.16 if step < scan_steps - 1 else 0.34).timeout
 
-			# CHOP!!
-			var chop_pt := player_left_hand.get_finger_chop_world_pos(chosen_name)
-			_show_callout("CHOP!", chosen_name.to_upper() + " SEVERED", Color(1.0, 0.22, 0.24), 0.75)
-			await cleaver_rig.play_chop_windup_and_slam(chop_pt, true)
-			audio.play_finger_chop()
+func _continue_player_ante_payment() -> void:
+	if _ante_remaining > 0 and player_left_hand.get_attached_count() > 0:
+		await _begin_player_self_chop_selection()
+		return
 
-			var res: Dictionary = player_left_hand.sever_specific_finger(chosen_name)
-			if res.get("severed", false):
-				spawn_from = res["world_pos"]
-				BloodFX.spawn_chop_spurt(
-					world_root,
-					spawn_from,
-					res.get("spurt_dir", Vector3(0.0, 0.2, -1.0)),
-					res.get("stump_node", null),
-					_blood_splatter_holder
-				)
+	while _ante_remaining > 0 and _jar_count > 0:
+		_jar_count -= 1
+		finger_jar.pop_one_finger()
+		var spawn_from := finger_jar.global_position + Vector3(0.0, 0.22, 0.0)
+		_spawn_table_ante_finger(spawn_from, _anted_this_round, maxi(_ante_total_to_pay, 1))
+		_anted_this_round += 1
+		_ante_remaining -= 1
+		camera_rig.add_trauma(0.25)
+		_update_ui()
+		await get_tree().create_timer(0.22).timeout
 
-			camera_rig.add_trauma(0.75)
-			lamp_rig.add_impulse(1.25)
-			_pulse_impact_light(Color(1.0, 0.14, 0.12), 4.6)
-			_trigger_screen_flash(Color(0.95, 0.12, 0.12), 0.72)
-			await _do_hit_stop(0.075)
-
-			_anted_this_round += 1
-			_spawn_table_ante_finger(spawn_from, i, to_pay)
-			_update_ui()
-			await get_tree().create_timer(0.24).timeout
-		elif _jar_count > 0:
-			_jar_count -= 1
-			finger_jar.pop_one_finger()
-			spawn_from = finger_jar.global_position + Vector3(0.0, 0.22, 0.0)
-			_anted_this_round += 1
-			_spawn_table_ante_finger(spawn_from, i, to_pay)
-			camera_rig.add_trauma(0.25)
-			_update_ui()
-			await get_tree().create_timer(0.20).timeout
-
-	enemy_right_hand.detach_from_socket()
-	enemy_right_hand.return_to_home()
-	enemy_right_hand.set_pose(HandController.Pose.IDLE)
+	player_right_hand.detach_from_socket()
+	player_right_hand.return_to_home()
+	player_right_hand.set_pose(HandController.Pose.IDLE)
 	cleaver_rig.lift_after_chop()
 	player_left_hand.clear_finger_highlight()
 	player_left_hand.return_to_home()
@@ -448,6 +404,91 @@ func _on_ante_pressed() -> void:
 	_phase = Phase.CHOOSE
 	_update_ui()
 	_show_callout("MAKE YOUR THROW", "RIGHT HAND RPS", Color(0.95, 0.90, 0.80), 0.9)
+
+
+func _begin_player_self_chop_selection() -> void:
+	# Lay YOUR Left Hand splayed flat on the Chopping Block while YOUR Right Hand grabs the Cleaver!
+	player_left_hand.move_to_world_transform(Vector3(0.03, 0.048, 0.145), Vector3.ZERO)
+	player_left_hand.set_pose(HandController.Pose.ON_BLOCK)
+	player_right_hand.attach_to_socket(cleaver_rig.grip_socket)
+	enemy_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	enemy_right_hand.set_pose(HandController.Pose.IDLE)
+
+	camera_rig.set_focus_look(Vector3(-5.0, 0.0, 0.0), -4.5)
+	await get_tree().create_timer(0.32).timeout
+
+	_chop_candidates = player_left_hand.get_attached_fingers_screen_order()
+	if _chop_candidates.is_empty():
+		await _continue_player_ante_payment()
+		return
+
+	_chop_selected_idx = _chop_candidates.size() / 2
+	_phase = Phase.PLAYER_CHOP_SELECT
+	_apply_chop_highlight()
+	_update_ui()
+	var sub := "HOVER / [A / D] AIM   •   CLICK / [SPACE] CHOP"
+	if _ante_remaining > 1:
+		sub = "PAY %d MORE FINGERS   •   " % _ante_remaining + sub
+	_show_callout("CHOOSE YOUR FINGER", sub, Color(1.0, 0.44, 0.34), 1.5)
+
+
+func _cycle_chop_selection(dir: int) -> void:
+	if _phase != Phase.PLAYER_CHOP_SELECT or _chop_candidates.is_empty():
+		return
+	var new_idx := (_chop_selected_idx + dir + _chop_candidates.size()) % _chop_candidates.size()
+	if new_idx == _chop_selected_idx:
+		return
+	_chop_selected_idx = new_idx
+	_apply_chop_highlight()
+	audio.play_finger_select_tick()
+	_update_ui()
+
+
+func _apply_chop_highlight() -> void:
+	if _chop_candidates.is_empty():
+		return
+	var fname := _chop_candidates[_chop_selected_idx]
+	player_left_hand.highlight_finger(fname, Color(1.0, 0.38, 0.24))
+	cleaver_rig.hover_over_target(player_left_hand.get_finger_chop_world_pos(fname), false)
+
+
+func _on_confirm_player_chop() -> void:
+	if _phase != Phase.PLAYER_CHOP_SELECT or _chop_candidates.is_empty():
+		return
+	_phase = Phase.RESOLVING
+	_update_ui()
+
+	var fname := _chop_candidates[_chop_selected_idx]
+	var chop_pt := player_left_hand.get_finger_chop_world_pos(fname)
+
+	_show_callout("CHOP!", fname.to_upper() + " SEVERED", Color(1.0, 0.24, 0.24), 0.78)
+	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
+	audio.play_finger_chop()
+
+	var res: Dictionary = player_left_hand.sever_specific_finger(fname)
+	var sever_pos: Vector3 = res.get("world_pos", chop_pt)
+	if res.get("severed", false):
+		BloodFX.spawn_chop_spurt(
+			world_root,
+			sever_pos,
+			res.get("spurt_dir", Vector3(0.0, 0.2, -1.0)),
+			res.get("stump_node", null),
+			_blood_splatter_holder
+		)
+
+	camera_rig.add_trauma(0.78)
+	lamp_rig.add_impulse(1.3)
+	_pulse_impact_light(Color(1.0, 0.14, 0.12), 4.6)
+	_trigger_screen_flash(Color(0.95, 0.12, 0.12), 0.72)
+	await _do_hit_stop(0.075)
+
+	_spawn_table_ante_finger(sever_pos, _anted_this_round, maxi(_ante_total_to_pay, 1))
+	_anted_this_round += 1
+	_ante_remaining = maxi(_ante_remaining - 1, 0)
+	_update_ui()
+	await get_tree().create_timer(0.28).timeout
+
+	await _continue_player_ante_payment()
 
 
 func _spawn_table_ante_finger(from_world: Vector3, slot_index: int, total_slots: int) -> void:
@@ -533,10 +574,10 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 		player_right_hand.play_win_punch()
 		enemy_right_hand.play_hit_recoil()
 		camera_rig.add_trauma(0.45)
-		_show_callout("CLASH WON!", detail_str + "  —  PICK A FINGER TO CHOP", Color(0.45, 0.98, 0.68), 1.0)
+		_show_callout("CLASH WON!", detail_str + "  —  FOE PAYS A FINGER", Color(0.45, 0.98, 0.68), 1.0)
 		_update_ui()
 		await get_tree().create_timer(0.65).timeout
-		await _begin_player_chop_selection()
+		await _play_enemy_self_chop()
 		return
 
 	elif outcome == -1:
@@ -558,69 +599,44 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Phase 3: Interactive Enemy Finger Selector & Player Cleaver Chop!
+# Phase 3: Clash Won — Enemy Chooses & Chops Their Own LEFT HAND Finger!
 # ---------------------------------------------------------------------------
 
-func _begin_player_chop_selection() -> void:
+func _play_enemy_self_chop() -> void:
 	if enemy_left_hand.get_attached_count() <= 0:
 		enemy_left_hand.restore_all_fingers()
 
-	# Enemy's Left Hand lays splayed flat on the Chopping Block!
+	# Enemy lays their own Left Hand splayed flat on the Chopping Block and grabs the Cleaver with their Right Hand!
 	enemy_left_hand.move_to_world_transform(Vector3(0.03, 0.048, -0.105), Vector3(0.0, PI, 0.0))
 	enemy_left_hand.set_pose(HandController.Pose.ON_BLOCK)
+	enemy_right_hand.attach_to_socket(cleaver_rig.grip_socket)
+	player_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	player_right_hand.set_pose(HandController.Pose.IDLE)
 
-	# Your Left Hand pins the Enemy's wrist from the front-left while your Right Hand GRABS THE CLEAVER!
-	player_left_hand.move_to_world_transform(Vector3(-0.095, 0.056, 0.015), Vector3(0.0, -0.14, 0.0))
-	player_left_hand.set_pose(HandController.Pose.GRAB_PIN)
-	player_right_hand.attach_to_socket(cleaver_rig.grip_socket)
+	camera_rig.set_focus_look(Vector3(-5.5, 0.5, 0.0), -5.0)
+	_show_callout("FOE PAYS UP...", "CHOPPING THEIR OWN HAND", Color(0.96, 0.86, 0.50), 0.95)
+	await get_tree().create_timer(0.40).timeout
 
-	enemy_right_hand.set_pose(HandController.Pose.IDLE)
-	camera_rig.set_focus_look(Vector3(-5.5, 0.5, 0.0), -5.5)
+	var candidates := enemy_left_hand.get_attached_fingers_screen_order()
+	var chosen_name := candidates[randi() % candidates.size()]
+	var scan_steps := mini(candidates.size() + 1, 5)
+	var prev_scan_name := ""
+	for step in range(scan_steps):
+		var scan_name := candidates[step % candidates.size()]
+		if step == scan_steps - 1:
+			scan_name = chosen_name
+		enemy_left_hand.highlight_finger(scan_name, Color(1.0, 0.85, 0.30))
+		cleaver_rig.hover_over_target(enemy_left_hand.get_finger_chop_world_pos(scan_name), true)
+		if scan_name != prev_scan_name:
+			audio.play_finger_select_tick()
+			prev_scan_name = scan_name
+		await get_tree().create_timer(0.16 if step < scan_steps - 1 else 0.32).timeout
 
-	await get_tree().create_timer(0.34).timeout
-
-	_chop_candidates = enemy_left_hand.get_attached_fingers_screen_order()
-	_chop_selected_idx = _chop_candidates.size() / 2
-	_phase = Phase.PLAYER_CHOP_SELECT
-	_apply_chop_highlight()
-	_update_ui()
-	_show_callout("PICK A FINGER", "HOVER / [A / D] AIM   •   CLICK / [SPACE] CHOP", Color(1.0, 0.86, 0.44), 1.4)
-
-
-func _cycle_chop_selection(dir: int) -> void:
-	if _phase != Phase.PLAYER_CHOP_SELECT or _chop_candidates.is_empty():
-		return
-	var new_idx := (_chop_selected_idx + dir + _chop_candidates.size()) % _chop_candidates.size()
-	if new_idx == _chop_selected_idx:
-		return
-	_chop_selected_idx = new_idx
-	_apply_chop_highlight()
-	audio.play_finger_select_tick()
-	_update_ui()
-
-
-func _apply_chop_highlight() -> void:
-	if _chop_candidates.is_empty():
-		return
-	var fname := _chop_candidates[_chop_selected_idx]
-	enemy_left_hand.highlight_finger(fname, Color(1.0, 0.85, 0.30))
-	cleaver_rig.hover_over_target(enemy_left_hand.get_finger_chop_world_pos(fname), false)
-
-
-func _on_confirm_player_chop() -> void:
-	if _phase != Phase.PLAYER_CHOP_SELECT or _chop_candidates.is_empty():
-		return
-	_phase = Phase.RESOLVING
-	_update_ui()
-
-	var fname := _chop_candidates[_chop_selected_idx]
-	var chop_pt := enemy_left_hand.get_finger_chop_world_pos(fname)
-
-	# Heavy Cleaver Wind-up & SLAM (Right Hand holding handle moves 1-to-1!)
-	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
+	var chop_pt := enemy_left_hand.get_finger_chop_world_pos(chosen_name)
+	await cleaver_rig.play_chop_windup_and_slam(chop_pt, true)
 	audio.play_finger_chop()
 
-	var res: Dictionary = enemy_left_hand.sever_specific_finger(fname)
+	var res: Dictionary = enemy_left_hand.sever_specific_finger(chosen_name)
 	var sever_pos: Vector3 = res.get("world_pos", chop_pt)
 	if res.get("severed", false):
 		BloodFX.spawn_chop_spurt(
@@ -635,7 +651,7 @@ func _on_confirm_player_chop() -> void:
 	lamp_rig.add_impulse(1.4)
 	_pulse_impact_light(Color(1.0, 0.82, 0.35), 4.8)
 	_trigger_screen_flash(Color(1.0, 0.26, 0.18), 0.55)
-	_show_callout("SEVERED " + fname.to_upper() + "!", "+1 TO THE FINGER JAR", Color(0.45, 0.98, 0.68), 1.15)
+	_show_callout("FOE SEVERED " + chosen_name.to_upper() + "!", "+1 TO YOUR FINGER JAR", Color(0.45, 0.98, 0.68), 1.15)
 	await _do_hit_stop(0.08)
 
 	_jar_count += 1
@@ -648,15 +664,13 @@ func _on_confirm_player_chop() -> void:
 	_play_delayed_jar_clink(0.32)
 
 	await get_tree().create_timer(0.42).timeout
-	player_right_hand.detach_from_socket()
+	enemy_right_hand.detach_from_socket()
 	cleaver_rig.lift_after_chop()
 	enemy_left_hand.clear_finger_highlight()
 	enemy_left_hand.return_to_home()
 	enemy_left_hand.set_pose(HandController.Pose.REST_LEFT)
-	player_left_hand.return_to_home()
-	player_left_hand.set_pose(HandController.Pose.REST_LEFT)
-	player_right_hand.return_to_home()
-	player_right_hand.set_pose(HandController.Pose.IDLE)
+	enemy_right_hand.return_to_home()
+	enemy_right_hand.set_pose(HandController.Pose.IDLE)
 
 	await get_tree().create_timer(0.45).timeout
 	await _after_clash_continue()
@@ -926,19 +940,21 @@ func _pulse_impact_light(color: Color, energy: float) -> void:
 func _dev_trigger_player_chop() -> void:
 	if _phase == Phase.RESOLVING:
 		return
+	if player_left_hand.get_attached_count() <= 0:
+		player_left_hand.restore_all_fingers()
+	_ante_total_to_pay = 1
+	_ante_remaining = 1
 	_phase = Phase.RESOLVING
 	_update_ui()
-	await _begin_player_chop_selection()
+	await _begin_player_self_chop_selection()
 
 
 func _dev_trigger_enemy_chop() -> void:
 	if _phase == Phase.RESOLVING:
 		return
-	if player_left_hand.get_attached_count() <= 0:
-		player_left_hand.restore_all_fingers()
-	_ante_required = 1
-	_phase = Phase.ANTE
-	_on_ante_pressed()
+	_phase = Phase.RESOLVING
+	_update_ui()
+	await _play_enemy_self_chop()
 
 
 func _dev_drop_jar_finger() -> void:

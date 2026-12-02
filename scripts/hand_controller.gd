@@ -148,11 +148,11 @@ func set_pose(pose: Pose) -> void:
 	var side_sign := -1.0 if is_left_hand else 1.0
 	match pose:
 		Pose.IDLE:
-			_target_model_pos = Vector3(0.0, 0.032, 0.0)
-			_target_model_rot = Vector3(deg_to_rad(5.0), 0.0, deg_to_rad(-4.0 * side_sign))
+			_target_model_pos = Vector3(0.0, 0.011, 0.0)
+			_target_model_rot = Vector3(deg_to_rad(1.0), 0.0, deg_to_rad(-1.8 * side_sign))
 		Pose.REST_LEFT:
-			_target_model_pos = Vector3(0.0, 0.018, 0.0)
-			_target_model_rot = Vector3(deg_to_rad(2.0), deg_to_rad(-10.0 * side_sign), deg_to_rad(4.0 * side_sign))
+			_target_model_pos = Vector3(0.0, 0.007, 0.0)
+			_target_model_rot = Vector3(0.0, deg_to_rad(-6.0 * side_sign), deg_to_rad(1.2 * side_sign))
 		Pose.ON_BLOCK:
 			_target_model_pos = Vector3(0.0, 0.014, 0.0)
 			_target_model_rot = Vector3(0.0, 0.0, 0.0)
@@ -364,13 +364,13 @@ func _get_finger_target_angles(fname: String) -> Dictionary:
 	match _current_pose:
 		Pose.IDLE:
 			if fname == "Thumb":
-				return {"px": -16.0, "py": -6.0 * s, "dx": -18.0}
-			return {"px": -24.0, "py": 0.0, "dx": -28.0}
+				return {"px": -8.0, "py": -4.0 * s, "dx": -10.0}
+			return {"px": -12.0, "py": 0.0, "dx": -14.0}
 
 		Pose.REST_LEFT:
 			if fname == "Thumb":
-				return {"px": -10.0, "py": 4.0 * s, "dx": -10.0}
-			return {"px": -14.0, "py": 0.0, "dx": -16.0}
+				return {"px": -5.0, "py": 4.0 * s, "dx": -6.0}
+			return {"px": -7.0, "py": 0.0, "dx": -8.0}
 
 		Pose.ON_BLOCK:
 			# Spread fingers wide and flat on the chopping block for crisp selection!
@@ -506,16 +506,17 @@ func _process(delta: float) -> void:
 
 	if is_resting:
 		var speed := 1.45 if is_left_hand else 1.75
-		breath_y = (sin(_time * speed + phase) * 0.65 + sin(_time * speed * 2.13 + phase * 1.4) * 0.35) * (0.0042 if is_left_hand else 0.0062)
+		breath_y = (sin(_time * speed + phase) * 0.65 + sin(_time * speed * 2.13 + phase * 1.4) * 0.35) * (0.0034 if is_left_hand else 0.0046)
+		breath_y = maxf(breath_y, -0.002)
 		breath_x = sin(_time * 0.68 + phase * 1.7) * 0.0045
 		breath_z = cos(_time * 0.54 + phase) * 0.0038
-		idle_pitch = sin(_time * speed * 0.92 + phase + 0.6) * deg_to_rad(2.2 if is_left_hand else 3.2)
-		idle_yaw = sin(_time * 0.62 + phase * 0.9) * deg_to_rad(2.0)
-		idle_roll = cos(_time * 1.05 + phase) * deg_to_rad(2.1 if is_left_hand else 3.0)
+		idle_pitch = sin(_time * speed * 0.92 + phase + 0.6) * deg_to_rad(1.6 if is_left_hand else 2.2)
+		idle_yaw = sin(_time * 0.62 + phase * 0.9) * deg_to_rad(1.8)
+		idle_roll = cos(_time * 1.05 + phase) * deg_to_rad(1.5 if is_left_hand else 2.2)
 		if _idle_drum_time >= 0.0:
 			# Subtle sympathetic palm rock while drumming fingers on the desk
-			idle_roll += sin(_idle_drum_time * 11.0) * deg_to_rad(1.8)
-			breath_y += 0.0025 * sin(_idle_drum_time * 8.5)
+			idle_roll += sin(_idle_drum_time * 11.0) * deg_to_rad(1.5)
+			breath_y += 0.0022 * absf(sin(_idle_drum_time * 8.5))
 	elif is_on_block:
 		# Subtle tense breathing + nervous tremor while waiting under the cleaver!
 		var tremor_scale := 1.0 + float(missing) * 0.32
@@ -529,11 +530,22 @@ func _process(delta: float) -> void:
 		breath_y = sin(_time * 2.0 + phase) * 0.0032
 		idle_roll = cos(_time * 1.3 + phase) * deg_to_rad(1.1)
 
-	# Adrenaline micro-shiver when hand is missing digits
-	if missing > 0 and (is_resting or is_on_block):
-		var shiv := float(missing) * 0.00028
-		breath_x += sin(_time * 27.0 + phase) * shiv
-		idle_roll += cos(_time * 23.0 + phase) * deg_to_rad(0.22 * float(missing))
+	# Adrenaline micro-shiver + low-chance random ambient blood spurts from cut stumps
+	# (~1 per minute per cut finger; doubled chance if all 5 fingers are severed!)
+	if missing > 0:
+		if is_resting or is_on_block:
+			var shiv := float(missing) * 0.00028
+			breath_x += sin(_time * 27.0 + phase) * shiv
+			idle_roll += cos(_time * 23.0 + phase) * deg_to_rad(0.22 * float(missing))
+
+		var rate_per_finger := (1.0 / 60.0) * (2.0 if missing >= FINGER_ORDER.size() else 1.0)
+		var spurt_prob := rate_per_finger * delta
+		for sname in FINGER_ORDER:
+			if not _attached.get(sname, true):
+				var snode := _stump_nodes.get(sname) as Node3D
+				if snode != null and snode.visible and randf() < spurt_prob:
+					BloodFX.spawn_ambient_stump_spurt(snode)
+					_impulse_pos += Vector3(0.0, 0.0035, 0.003)
 
 	var desired_pos := _target_model_pos + _impulse_pos + Vector3(breath_x, breath_y, breath_z)
 	var desired_rot := _target_model_rot + _impulse_rot + Vector3(idle_pitch, idle_yaw, idle_roll)

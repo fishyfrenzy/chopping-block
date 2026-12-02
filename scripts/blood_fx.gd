@@ -136,6 +136,39 @@ static func _schedule_stump_pulse(stump_node: Node3D, delay_sec: float, amount: 
 	)
 
 
+## Spawns a quick random arterial squirt directly from an already-severed finger stump.
+static func spawn_ambient_stump_spurt(stump_node: Node3D) -> void:
+	_ensure_resources()
+	if stump_node == null or not is_instance_valid(stump_node) or not stump_node.is_inside_tree() or not stump_node.visible:
+		return
+	var pulse := CPUParticles3D.new()
+	pulse.mesh = _drop_mesh
+	pulse.material_override = _drop_mat
+	pulse.one_shot = true
+	pulse.emitting = true
+	pulse.amount = randi_range(8, 13)
+	pulse.lifetime = 0.52
+	pulse.explosiveness = 0.82
+	pulse.randomness = 0.35
+	pulse.direction = Vector3(randf_range(-0.18, 0.18), 0.55, -1.0).normalized()
+	pulse.spread = 22.0
+	pulse.gravity = Vector3(0.0, -6.5, 0.0)
+	pulse.initial_velocity_min = 0.48
+	pulse.initial_velocity_max = 1.05
+	pulse.scale_amount_min = 0.45
+	pulse.scale_amount_max = 0.95
+	pulse.scale_amount_curve = _make_scale_curve()
+	pulse.color_ramp = _make_color_ramp()
+	stump_node.add_child(pulse)
+	pulse.position = Vector3(0.0, 0.002, -0.004)
+
+	var clean := stump_node.get_tree().create_timer(1.1)
+	clean.timeout.connect(func():
+		if is_instance_valid(pulse):
+			pulse.queue_free()
+	)
+
+
 static func _spawn_block_splatter(parent: Node3D, world_pos: Vector3) -> void:
 	# Keep splatter cleanly within the wooden chopping block top face
 	var bx := clampf(world_pos.x + randf_range(-0.012, 0.012), -0.10, 0.18)

@@ -21,7 +21,60 @@ func _ready() -> void:
 		"",
 		PackedStringArray(["Jar_Glass"])
 	)
+	_build_grounded_base_visuals()
 	_build_hollow_jar_collider()
+
+
+func _build_grounded_base_visuals() -> void:
+	# Soft dark contact shadow disks resting cleanly on the desk plane right below the jar & lid
+	var shadow_mat := StandardMaterial3D.new()
+	shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shadow_mat.albedo_color = Color(0.015, 0.01, 0.008, 0.62)
+	shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shadow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var jar_shadow := MeshInstance3D.new()
+	var jar_cyl := CylinderMesh.new()
+	jar_cyl.top_radius = 0.088
+	jar_cyl.bottom_radius = 0.088
+	jar_cyl.height = 0.0012
+	jar_cyl.radial_segments = 16
+	jar_shadow.mesh = jar_cyl
+	jar_shadow.material_override = shadow_mat
+	jar_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	jar_shadow.position = Vector3(0.0, -0.0032, 0.0)
+	add_child(jar_shadow)
+
+	var lid_shadow := MeshInstance3D.new()
+	var lid_cyl := CylinderMesh.new()
+	lid_cyl.top_radius = 0.075
+	lid_cyl.bottom_radius = 0.075
+	lid_cyl.height = 0.0012
+	lid_cyl.radial_segments = 16
+	lid_shadow.mesh = lid_cyl
+	lid_shadow.material_override = shadow_mat
+	lid_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	lid_shadow.position = Vector3(0.165, -0.0032, 0.035)
+	add_child(lid_shadow)
+
+	# Subtle thick glass foot rim at the bottom of the jar so the base never looks sunk into the desk
+	var rim_mat := StandardMaterial3D.new()
+	rim_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	rim_mat.albedo_color = Color(0.58, 0.68, 0.66, 0.52)
+	rim_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rim_mat.roughness = 0.25
+
+	var base_ring := MeshInstance3D.new()
+	var ring_mesh := CylinderMesh.new()
+	ring_mesh.top_radius = 0.079
+	ring_mesh.bottom_radius = 0.074
+	ring_mesh.height = 0.009
+	ring_mesh.radial_segments = 12
+	base_ring.mesh = ring_mesh
+	base_ring.material_override = rim_mat
+	base_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	base_ring.position = Vector3(0.0, 0.0045, 0.0)
+	add_child(base_ring)
 
 
 func _build_hollow_jar_collider() -> void:

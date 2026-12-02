@@ -81,52 +81,44 @@ def build_finger_cursor() -> Image.Image:
 
 
 def build_cleaver_cursor() -> Image.Image:
-    # 24x24 pixel art: butcher's cleaver angled diagonally (sharp blade corner at top-left ~3,3)
-    # Palette keys:
-    #   O = dark outline
-    #   E = razor edge glint (bright silver)
-    #   M = steel midtone
-    #   m = tarnished steel dark
-    #   B = fresh blood on edge
-    #   b = dark dried blood
-    #   W = wood handle highlight
-    #   w = wood handle shadow
-    #   R = brass rivet
+    # 24x24 pixel art: butcher's cleaver aligned FLAT with the screen
+    # Rectangular steel blade on the left with sharp bloody edge flat along bottom,
+    # classic hanging hole in top-left corner, wooden handle straight to the right.
     palette = {
         "O": (16, 12, 12, 255),
-        "E": (228, 232, 236, 255),
-        "M": (152, 158, 164, 255),
-        "m": (96, 100, 108, 255),
-        "B": (186, 24, 24, 255),
-        "b": (110, 14, 16, 255),
-        "W": (146, 92, 54, 255),
+        "E": (232, 236, 240, 255),
+        "M": (156, 162, 168, 255),
+        "m": (98, 102, 110, 255),
+        "B": (188, 24, 24, 255),
+        "b": (112, 14, 16, 255),
+        "W": (148, 94, 54, 255),
         "w": (88, 52, 30, 255),
-        "R": (212, 178, 96, 255),
+        "R": (214, 180, 96, 255),
     }
 
     grid = [
         "........................",
-        "........OOO.............",
-        ".......OmmMO............",
-        "......OmMmMMO...........",
-        ".....OmMOOmmMO..........",
-        "....OmMO.OmMmMO.........",
-        "...OmMMOOmMMmMMO........",
-        "..OEmMMMMMMMmMMMO.......",
-        ".OEBmMMMMMMMMmMMMO......",
-        ".OEBbMMMMMMMmMMMMO......",
-        "..OEBbMMMMMmMMMMMO......",
-        "...OEBbMMMMMMMMmO.......",
-        "....OEbBMMMMMMmO........",
-        ".....OEBMMMMmmO.........",
-        "......OEBmmWWwO.........",
-        ".......OObWWwRwO........",
-        "........OOWWwWwO........",
-        ".........OOWWwWwO.......",
-        "..........OOWwRwO.......",
-        "...........OOWWwO.......",
-        "............OOWwO.......",
-        ".............OOO........",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
+        "..OOOOOOOOOOOO..........",
+        ".OmmmmmmmmmmmmOOOOOOOOO.",
+        ".OmMMOOmmmmmmMOWWWWWWWWO",
+        ".OmMO..OMMMMMMOWWRWWWRWO",
+        ".OmMMOOMMMMMMMOWwwwwwwwO",
+        ".OmMMMMMMMMMMMOOOOOOOOO.",
+        ".OmMMMMMMMMMMMO.........",
+        ".OmMMMMMmMMMMMO.........",
+        ".OBbMMMMMbMMMMO.........",
+        ".OBBBbMMbBMBbMO.........",
+        ".OEEEEBBEBBEEEO.........",
+        "..OOOOOOOOOOOO..........",
+        "........................",
+        "........................",
+        "........................",
+        "........................",
         "........................",
         "........................",
     ]
