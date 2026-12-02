@@ -332,7 +332,7 @@ func play_enemy_steal_and_dump(enemy_hand: HandController, on_dump_start: Callab
 	await dump_tw.finished
 
 	if on_dump_start.is_valid():
-		on_dump_start.call()
+		on_dump_start.call(fingers_to_dump.size())
 
 	var world_root := get_parent()
 	for i in range(fingers_to_dump.size()):

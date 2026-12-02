@@ -339,7 +339,11 @@ alignment = 1
 
 [node name="AnteButton" type="Button" parent="HUD/BottomBar/AnteActions"]
 layout_mode = 2
-text = "[SPACE] ANTE 1 FINGER"
+text = "[SPACE] CHOP OWN FINGER"
+
+[node name="AnteJarButton" type="Button" parent="HUD/BottomBar/AnteActions"]
+layout_mode = 2
+text = "[J] ANTE FROM JAR (0)"
 
 [node name="RPSActions" type="HBoxContainer" parent="HUD/BottomBar"]
 visible = false

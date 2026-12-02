@@ -288,10 +288,10 @@ func _open_modal(which: String) -> void:
 		_modal_body.text = (
 			"[b][color=#f2c97d]1. EQUIP YOUR RING FROM THE JEWELRY BOX[/color][/b]\n"
 			+ "Start each run by slipping your golden [b]Lucky Ring[/b] onto your Left Hand Thumb. While worn, it reveals the Dealer's Rock / Paper / Scissors odds in 3D space — chop your Thumb and it flies back to the box!\n\n"
-			+ "[b][color=#f2c97d]2. PAY THE ANTE & PLAY THE ODDS[/color][/b]\n"
-			+ "Sever your own finger(s) into the [b]Pot Tray[/b], then throw [b][1] ROCK[/b], [b][2] PAPER[/b], or [b][3] SCISSORS[/b] in Best-of-3 clashes. Every clash you win forces the Dealer to chop a finger into the Pot.\n\n"
-			+ "[b][color=#f2c97d]3. WIN THE POT & SURVIVE[/color][/b]\n"
-			+ "Win the match to dump the Pot into your Finger Jar — lose and the Dealer drags it away. Between rounds, grab fingers from your Jar ([b][R][/b]) to twist them back onto your Left Hand.\n\n"
+			+ "[b][color=#f2c97d]2. BOTH SIDES ANTE INTO THE POT[/color][/b]\n"
+			+ "Before each Best-of-3 match, pay the round's Ante into the [b]Pot Tray[/b] — choose to [b]chop your own finger(s)[/b] OR [b]pull from your Finger Jar ([J])[/b]. The Dealer immediately matches your Ante into the Pot.\n\n"
+			+ "[b][color=#f2c97d]3. BEST-OF-3 — WINNER TAKES THE POT[/color][/b]\n"
+			+ "Throw [b][1] ROCK[/b], [b][2] PAPER[/b], or [b][3] SCISSORS[/b]. Win the match to dump the entire Pot into your Jar — lose and the Dealer drags it away. Between rounds, twist Jar fingers back onto your Left Hand ([b][R][/b]).\n\n"
 			+ "[b][color=#d9a679]CONTROLS[/color][/b]\n"
 			+ "• Ring & Chop Selection: Mouse Hover + Click, or [b][A / D][/b] + [b][SPACE][/b]\n"
 			+ "• Menu / Pause: [b][ESC][/b]   •   Mute: [b][M][/b]   •   Dev Menu: [b][F1 / ~][/b]"
@@ -504,7 +504,7 @@ func _build_ui() -> void:
 	_root.add_child(bottom_bar)
 
 	var left_hint := Label.new()
-	left_hint.text = "CHOPPING BLOCK  •  v0.10.2"
+	left_hint.text = "CHOPPING BLOCK  •  v0.11.0"
 	left_hint.anchor_top = 0.0
 	left_hint.anchor_bottom = 1.0
 	left_hint.offset_left = 26
