@@ -9,6 +9,7 @@ const SEVERED_FINGER_SCENE := preload("res://scenes/severed_finger_body.tscn")
 @onready var fingers_container: Node3D = $DroppedFingers
 
 var _jar_fingers: Array[RigidBody3D] = []
+var _drop_serial: int = 0
 
 
 func _ready() -> void:
@@ -16,7 +17,7 @@ func _ready() -> void:
 		jar_model,
 		"finger_jar",
 		Color.WHITE,
-		0.45,
+		0.42,
 		"",
 		PackedStringArray(["Jar_Glass"])
 	)
@@ -24,21 +25,22 @@ func _ready() -> void:
 
 
 func _build_hollow_jar_collider() -> void:
-	# Floor disc so dropped fingers rest solidly inside the jar bottom
+	# Thick solid floor slab at the bottom of the jar
 	var floor_shape := CollisionShape3D.new()
 	var floor_cyl := CylinderShape3D.new()
-	floor_cyl.radius = 0.082
-	floor_cyl.height = 0.022
+	floor_cyl.radius = 0.095
+	floor_cyl.height = 0.04
 	floor_shape.shape = floor_cyl
-	floor_shape.position = Vector3(0.0, 0.008, 0.0)
+	floor_shape.position = Vector3(0.0, -0.004, 0.0)
 	collider_body.add_child(floor_shape)
 
-	# 12-sided thick invisible wall ring around the jar interior (radius ~0.072m)
+	# 12 thick outward wall slabs forming a watertight interior radius of ~0.068m
 	var sides := 12
-	var wall_radius := 0.078
-	var wall_height := 0.215
-	var wall_thickness := 0.024
-	var wall_width := 0.048
+	var inner_r := 0.067
+	var wall_thickness := 0.046
+	var wall_center_r := inner_r + wall_thickness * 0.5
+	var wall_height := 0.23
+	var wall_width := 0.056
 
 	for i in range(sides):
 		var ang := (TAU * float(i)) / float(sides)
@@ -46,21 +48,76 @@ func _build_hollow_jar_collider() -> void:
 		var box := BoxShape3D.new()
 		box.size = Vector3(wall_thickness, wall_height, wall_width)
 		wall.shape = box
-		wall.position = Vector3(cos(ang) * wall_radius, wall_height * 0.5 + 0.01, sin(ang) * wall_radius)
+		wall.position = Vector3(cos(ang) * wall_center_r, wall_height * 0.5 + 0.008, sin(ang) * wall_center_r)
 		wall.rotation = Vector3(0.0, -ang, 0.0)
 		collider_body.add_child(wall)
 
-	# Subtle angled guide funnel at mouth rim so fast fingers never bounce out sideways
-	var mouth_radius := 0.072
+	# Upper guide collar at mouth so falling fingers funnel cleanly down into the jar
 	for i in range(sides):
 		var ang := (TAU * float(i)) / float(sides)
 		var rim := CollisionShape3D.new()
 		var box := BoxShape3D.new()
-		box.size = Vector3(0.016, 0.055, 0.044)
+		box.size = Vector3(0.026, 0.08, 0.052)
 		rim.shape = box
-		rim.position = Vector3(cos(ang) * mouth_radius, 0.228, sin(ang) * mouth_radius)
-		rim.rotation = Vector3(0.0, -ang, deg_to_rad(-18.0))
+		rim.position = Vector3(cos(ang) * 0.076, 0.255, sin(ang) * 0.076)
+		rim.rotation = Vector3(0.0, -ang, deg_to_rad(-16.0))
 		collider_body.add_child(rim)
+
+
+func _physics_process(_delta: float) -> void:
+	# Hard physics stability clamp: keeps real tumbling/stacking while preventing solver explosions
+	# or fingers ever glitching out through the glass walls!
+	for i in range(_jar_fingers.size() - 1, -1, -1):
+		var b := _jar_fingers[i]
+		if not is_instance_valid(b):
+			_jar_fingers.remove_at(i)
+			continue
+		if b.freeze:
+			continue
+
+		var local_p := to_local(b.global_position)
+
+		# Cap max speed so overlapping capsules can never launch violently
+		if b.linear_velocity.length() > 1.85:
+			b.linear_velocity = b.linear_velocity.normalized() * 1.85
+		if b.angular_velocity.length() > 11.0:
+			b.angular_velocity = b.angular_velocity.normalized() * 11.0
+
+		# Once below the jar rim, strictly contain within the hollow glass cylinder
+		var max_r := 0.052 if local_p.y < 0.205 else 0.058
+		var horiz := Vector2(local_p.x, local_p.z)
+		var clamped := false
+		if horiz.length() > max_r:
+			horiz = horiz.normalized() * max_r
+			local_p.x = horiz.x
+			local_p.z = horiz.y
+			clamped = true
+			# Kill outward radial velocity
+			var local_vel := global_basis.inverse() * b.linear_velocity
+			var radial_dir := Vector2(local_p.x, local_p.z).normalized()
+			var outward := local_vel.x * radial_dir.x + local_vel.z * radial_dir.y
+			if outward > 0.0:
+				local_vel.x -= radial_dir.x * outward * 1.15
+				local_vel.z -= radial_dir.y * outward * 1.15
+				b.linear_velocity = global_basis * local_vel
+
+		if local_p.y < 0.020:
+			local_p.y = 0.020
+			clamped = true
+			if b.linear_velocity.y < 0.0:
+				b.linear_velocity.y *= -0.15
+
+		# Never allow an already-settled finger to pop back out the top
+		if b.has_meta("entered_jar") and local_p.y > 0.185:
+			local_p.y = 0.185
+			clamped = true
+			if b.linear_velocity.y > 0.0:
+				b.linear_velocity.y = -0.05
+		elif local_p.y < 0.165:
+			b.set_meta("entered_jar", true)
+
+		if clamped:
+			b.global_position = to_global(local_p)
 
 
 func drop_finger(delay_sec: float = 0.0) -> void:
@@ -71,37 +128,32 @@ func drop_finger(delay_sec: float = 0.0) -> void:
 
 	var body := SEVERED_FINGER_SCENE.instantiate() as RigidBody3D
 	fingers_container.add_child(body)
+	PSXMaterialHelper.apply_psx_materials(body, "severed_finger", Color(0.96, 0.92, 0.88, 1.0), 0.45)
 
-	# Apply PSX surface material + optional ChatGPT texture
-	PSXMaterialHelper.apply_psx_materials(body, "severed_finger", Color(0.95, 0.90, 0.86, 1.0), 0.5)
-
-	# Spawn just above the open jar mouth with lively random tumble
-	var jitter_x := randf_range(-0.022, 0.022)
-	var jitter_z := randf_range(-0.022, 0.022)
-	body.global_position = drop_point.global_position + Vector3(jitter_x, randf_range(0.0, 0.04), jitter_z)
+	# Spiral slight horizontal offset so consecutive drops never spawn intersecting each other
+	_drop_serial += 1
+	var ang := float(_drop_serial) * 2.39996
+	var rad := 0.018
+	body.global_position = drop_point.global_position + Vector3(cos(ang) * rad, 0.02, sin(ang) * rad)
 	body.rotation = Vector3(
+		randf_range(0.2, 1.2),
 		randf_range(0.0, TAU),
-		randf_range(0.0, TAU),
-		randf_range(0.0, TAU)
+		randf_range(-0.6, 0.6)
 	)
-
-	# Give a crisp downward drop + spin so it clatters into the glass
-	body.linear_velocity = Vector3(randf_range(-0.06, 0.06), -0.55, randf_range(-0.06, 0.06))
+	body.linear_velocity = Vector3(randf_range(-0.04, 0.04), -0.42, randf_range(-0.04, 0.04))
 	body.angular_velocity = Vector3(
-		randf_range(-9.0, 9.0),
-		randf_range(-9.0, 9.0),
-		randf_range(-9.0, 9.0)
+		randf_range(-5.0, 5.0),
+		randf_range(-5.0, 5.0),
+		randf_range(-5.0, 5.0)
 	)
 	_jar_fingers.append(body)
 
 
 func pop_one_finger() -> bool:
-	# Clean any freed refs first
 	_jar_fingers = _jar_fingers.filter(func(b): return is_instance_valid(b))
 	if _jar_fingers.is_empty():
 		return false
 
-	# Pop the topmost finger out of the jar cleanly
 	var top_idx := 0
 	var best_y := -999.0
 	for i in range(_jar_fingers.size()):
@@ -112,7 +164,6 @@ func pop_one_finger() -> bool:
 	var body := _jar_fingers[top_idx]
 	_jar_fingers.remove_at(top_idx)
 
-	# Brief crisp pop-out upward animation before freeing
 	body.freeze = true
 	body.collision_layer = 0
 	body.collision_mask = 0

@@ -3,19 +3,20 @@
 [ext_resource type="PackedScene" path="res://assets/models/severed_finger.glb" id="1_model"]
 
 [sub_resource type="PhysicsMaterial" id="PhysicsMaterial_finger"]
-friction = 0.75
-bounce = 0.22
+friction = 0.94
+bounce = 0.08
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_finger"]
-radius = 0.0125
-height = 0.086
+radius = 0.0115
+height = 0.078
 
 [node name="SeveredFingerBody" type="RigidBody3D"]
-mass = 0.12
+mass = 0.14
 physics_material_override = SubResource("PhysicsMaterial_finger")
 continuous_cd = true
-linear_damp = 0.35
-angular_damp = 0.45
+can_sleep = true
+linear_damp = 1.65
+angular_damp = 2.2
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0)

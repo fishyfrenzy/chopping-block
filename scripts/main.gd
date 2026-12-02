@@ -3,6 +3,7 @@ extends Node
 enum Phase {
 	ANTE,
 	CHOOSE,
+	PLAYER_CHOP_SELECT,
 	RESOLVING,
 	BETWEEN_ROUNDS,
 	GAME_OVER,
@@ -22,8 +23,12 @@ const SEVERED_FINGER_MODEL := preload("res://assets/models/severed_finger.glb")
 @onready var camera_rig: CameraRig = $PSXViewportContainer/SubViewport/World/Camera3D
 @onready var lamp_rig: LampSway = $PSXViewportContainer/SubViewport/World/OverheadLamp
 @onready var desk_root: Node3D = $PSXViewportContainer/SubViewport/World/Desk
-@onready var player_hand: HandController = $PSXViewportContainer/SubViewport/World/PlayerHand
-@onready var enemy_hand: HandController = $PSXViewportContainer/SubViewport/World/EnemyHand
+@onready var chopping_block: Node3D = $PSXViewportContainer/SubViewport/World/ChoppingBlock
+@onready var player_left_hand: HandController = $PSXViewportContainer/SubViewport/World/PlayerLeftHand
+@onready var player_right_hand: HandController = $PSXViewportContainer/SubViewport/World/PlayerRightHand
+@onready var enemy_left_hand: HandController = $PSXViewportContainer/SubViewport/World/EnemyLeftHand
+@onready var enemy_right_hand: HandController = $PSXViewportContainer/SubViewport/World/EnemyRightHand
+@onready var cleaver_rig: CleaverRig = $PSXViewportContainer/SubViewport/World/CleaverRig
 @onready var finger_jar: FingerJarRig = $PSXViewportContainer/SubViewport/World/FingerJarRig
 @onready var table_ante_holder: Node3D = $PSXViewportContainer/SubViewport/World/TableAnteFingers
 @onready var impact_light: OmniLight3D = $PSXViewportContainer/SubViewport/World/ImpactLight
@@ -43,6 +48,11 @@ const SEVERED_FINGER_MODEL := preload("res://assets/models/severed_finger.glb")
 @onready var paper_button: Button = $HUD/BottomBar/RPSActions/PaperButton
 @onready var scissors_button: Button = $HUD/BottomBar/RPSActions/ScissorsButton
 
+@onready var chop_panel: HBoxContainer = $HUD/BottomBar/ChopActions
+@onready var chop_prev_button: Button = $HUD/BottomBar/ChopActions/PrevFingerButton
+@onready var chop_confirm_button: Button = $HUD/BottomBar/ChopActions/ConfirmChopButton
+@onready var chop_next_button: Button = $HUD/BottomBar/ChopActions/NextFingerButton
+
 @onready var between_panel: HBoxContainer = $HUD/BottomBar/BetweenActions
 @onready var reattach_button: Button = $HUD/BottomBar/BetweenActions/ReattachButton
 @onready var continue_button: Button = $HUD/BottomBar/BetweenActions/ContinueButton
@@ -50,7 +60,7 @@ const SEVERED_FINGER_MODEL := preload("res://assets/models/severed_finger.glb")
 @onready var gameover_panel: HBoxContainer = $HUD/BottomBar/GameOverActions
 @onready var restart_button: Button = $HUD/BottomBar/GameOverActions/RestartButton
 
-# Core Step 1 Game State
+# Core Game State
 var _phase: Phase = Phase.ANTE
 var _round_num: int = 1
 var _rounds_cleared: int = 0
@@ -65,7 +75,10 @@ var _enemy_score: int = 0
 var _jar_count: int = 0
 var _anted_this_round: int = 0
 var _round_cleared_flag: bool = false
-var _last_match_won: bool = false
+
+# Interactive Finger Selection State (when Player chops Enemy's hand)
+var _chop_candidates: Array[String] = []
+var _chop_selected_idx: int = 0
 
 var _table_ante_nodes: Array[Node3D] = []
 var _screen_flash_amount: float = 0.0
@@ -76,12 +89,16 @@ var _callout_fade_tween: Tween = null
 
 func _ready() -> void:
 	randomize()
-	PSXMaterialHelper.apply_psx_materials(desk_root, "desk", Color(0.95, 0.92, 0.88, 1.0), 0.35)
+	PSXMaterialHelper.apply_psx_materials(desk_root, "desk", Color(0.96, 0.94, 0.90, 1.0), 0.32)
+	PSXMaterialHelper.apply_psx_materials(chopping_block, "chopping_block", Color.WHITE, 0.35)
 
 	ante_button.pressed.connect(_on_ante_pressed)
 	rock_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.ROCK))
 	paper_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.PAPER))
 	scissors_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.SCISSORS))
+	chop_prev_button.pressed.connect(func(): _cycle_chop_selection(-1))
+	chop_next_button.pressed.connect(func(): _cycle_chop_selection(1))
+	chop_confirm_button.pressed.connect(_on_confirm_player_chop)
 	reattach_button.pressed.connect(_on_reattach_pressed)
 	continue_button.pressed.connect(_on_continue_pressed)
 	restart_button.pressed.connect(_start_new_run)
@@ -124,6 +141,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_throw_selected(ThrowChoice.PAPER)
 			elif key.keycode == KEY_3 or key.keycode == KEY_E:
 				_on_throw_selected(ThrowChoice.SCISSORS)
+		Phase.PLAYER_CHOP_SELECT:
+			if key.keycode == KEY_A or key.keycode == KEY_LEFT:
+				_cycle_chop_selection(-1)
+			elif key.keycode == KEY_D or key.keycode == KEY_RIGHT:
+				_cycle_chop_selection(1)
+			elif key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
+				_on_confirm_player_chop()
 		Phase.BETWEEN_ROUNDS:
 			if key.keycode == KEY_R:
 				_on_reattach_pressed()
@@ -146,17 +170,32 @@ func _start_new_run() -> void:
 	_jar_count = 0
 	_anted_this_round = 0
 	_round_cleared_flag = false
-	_last_match_won = false
 
 	_clear_table_ante_meshes()
 	finger_jar.clear_jar()
-	player_hand.restore_all_fingers()
-	enemy_hand.restore_all_fingers()
-	player_hand.set_pose(player_hand.Pose.IDLE)
-	enemy_hand.set_pose(enemy_hand.Pose.IDLE)
-	camera_rig.reset_focus()
+	cleaver_rig.return_to_rest()
 
+	player_left_hand.restore_all_fingers()
+	player_right_hand.restore_all_fingers()
+	enemy_left_hand.restore_all_fingers()
+	enemy_right_hand.restore_all_fingers()
+
+	_reset_all_hands_home()
+	camera_rig.reset_focus()
 	_setup_round(_round_num)
+
+
+func _reset_all_hands_home() -> void:
+	player_left_hand.clear_finger_highlight()
+	enemy_left_hand.clear_finger_highlight()
+	player_left_hand.return_to_home()
+	player_right_hand.return_to_home()
+	enemy_left_hand.return_to_home()
+	enemy_right_hand.return_to_home()
+	player_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+	enemy_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	enemy_right_hand.set_pose(HandController.Pose.IDLE)
 
 
 func _setup_round(round_number: int) -> void:
@@ -168,15 +207,16 @@ func _setup_round(round_number: int) -> void:
 	_enemy_score = 0
 	_anted_this_round = 0
 	_round_cleared_flag = false
-	_last_match_won = false
 
 	_clear_table_ante_meshes()
-	player_hand.set_pose(player_hand.Pose.IDLE)
-	enemy_hand.set_pose(enemy_hand.Pose.IDLE)
+	cleaver_rig.return_to_rest()
+	# Fresh enemy hand each round if they're missing digits
+	if enemy_left_hand.get_attached_count() < 5:
+		enemy_left_hand.restore_all_fingers()
+	_reset_all_hands_home()
 	camera_rig.reset_focus()
 
-	# Check if player has any fingers left at all
-	var total_available: int = player_hand.get_attached_count() + _jar_count
+	var total_available: int = player_left_hand.get_attached_count() + _jar_count
 	if total_available <= 0:
 		_enter_game_over()
 		return
@@ -202,14 +242,14 @@ func _get_quota_for_round(r: int) -> int:
 
 
 # ---------------------------------------------------------------------------
-# Phase 1: Ante Fingers onto the Desk
+# Phase 1: Ante — Enemy Selects & Chops Your LEFT HAND Finger(s)!
 # ---------------------------------------------------------------------------
 
 func _on_ante_pressed() -> void:
 	if _phase != Phase.ANTE:
 		return
 
-	var total_available: int = player_hand.get_attached_count() + _jar_count
+	var total_available: int = player_left_hand.get_attached_count() + _jar_count
 	if total_available <= 0:
 		_enter_game_over()
 		return
@@ -220,49 +260,86 @@ func _on_ante_pressed() -> void:
 	var to_pay := mini(_ante_required, total_available)
 	_anted_this_round = 0
 
-	camera_rig.set_focus_look(Vector3(-4.0, 0.0, 0.0), -2.0)
+	# If chopping from Player's Left Hand, slide Left Hand flat onto the Chopping Block!
+	var will_chop_hand := player_left_hand.get_attached_count() > 0
+	if will_chop_hand:
+		player_left_hand.move_to_world_transform(Vector3(0.03, 0.048, 0.145), Vector3.ZERO)
+		player_left_hand.set_pose(HandController.Pose.ON_BLOCK)
+		camera_rig.set_focus_look(Vector3(-6.0, 0.0, 0.0), -5.0)
+		_show_callout("THE DEALER CHOOSES...", "YOUR LEFT HAND ON THE BLOCK", Color(1.0, 0.36, 0.36), 1.1)
+		await get_tree().create_timer(0.42).timeout
 
 	for i in range(to_pay):
-		var spawn_from := player_hand.global_position + Vector3(0.0, 0.05, -0.04)
-		if player_hand.get_attached_count() > 0:
-			var res: Dictionary = player_hand.sever_next_finger()
+		var spawn_from := Vector3(0.03, 0.05, 0.05)
+		if player_left_hand.get_attached_count() > 0:
+			# Enemy menacingly scans across your remaining Left Hand fingers, then locks onto one!
+			var candidates := player_left_hand.get_attached_fingers_screen_order()
+			var chosen_name := candidates[randi() % candidates.size()]
+			var scan_steps := mini(candidates.size() + 2, 6)
+			for step in range(scan_steps):
+				var scan_name := candidates[step % candidates.size()]
+				if step == scan_steps - 1:
+					scan_name = chosen_name
+				player_left_hand.highlight_finger(scan_name, Color(1.0, 0.2, 0.18))
+				cleaver_rig.hover_over_target(player_left_hand.get_finger_chop_world_pos(scan_name), true)
+				await get_tree().create_timer(0.15 if step < scan_steps - 1 else 0.32).timeout
+
+			# CHOP!!
+			var chop_pt := player_left_hand.get_finger_chop_world_pos(chosen_name)
+			_show_callout("CHOP!", chosen_name.to_upper() + " SEVERED", Color(1.0, 0.22, 0.24), 0.75)
+			await cleaver_rig.play_chop_windup_and_slam(chop_pt, true)
+
+			var res: Dictionary = player_left_hand.sever_specific_finger(chosen_name)
 			if res.get("severed", false):
 				spawn_from = res["world_pos"]
+
+			camera_rig.add_trauma(0.75)
+			lamp_rig.add_impulse(1.25)
+			_pulse_impact_light(Color(1.0, 0.14, 0.12), 4.6)
+			_trigger_screen_flash(Color(0.95, 0.12, 0.12), 0.72)
+			await _do_hit_stop(0.075)
+
+			_anted_this_round += 1
+			_spawn_table_ante_finger(spawn_from, i, to_pay)
+			_update_ui()
+			await get_tree().create_timer(0.24).timeout
 		elif _jar_count > 0:
 			_jar_count -= 1
 			finger_jar.pop_one_finger()
 			spawn_from = finger_jar.global_position + Vector3(0.0, 0.22, 0.0)
+			_anted_this_round += 1
+			_spawn_table_ante_finger(spawn_from, i, to_pay)
+			camera_rig.add_trauma(0.25)
+			_update_ui()
+			await get_tree().create_timer(0.20).timeout
 
-		_anted_this_round += 1
-		_spawn_table_ante_finger(spawn_from, i, to_pay)
-		camera_rig.add_trauma(0.32)
-		lamp_rig.add_impulse(0.65)
-		_trigger_screen_flash(Color(0.88, 0.14, 0.12), 0.45)
-		_update_ui()
-		await get_tree().create_timer(0.19).timeout
-
-	await get_tree().create_timer(0.22).timeout
+	cleaver_rig.lift_after_chop()
+	player_left_hand.clear_finger_highlight()
+	player_left_hand.return_to_home()
+	player_left_hand.set_pose(HandController.Pose.REST_LEFT)
 	camera_rig.reset_focus()
+	await get_tree().create_timer(0.32).timeout
+
 	_phase = Phase.CHOOSE
 	_update_ui()
-	_show_callout("MAKE YOUR THROW", "", Color(0.95, 0.90, 0.80), 0.85)
+	_show_callout("MAKE YOUR THROW", "RIGHT HAND RPS", Color(0.95, 0.90, 0.80), 0.9)
 
 
 func _spawn_table_ante_finger(from_world: Vector3, slot_index: int, total_slots: int) -> void:
 	var inst := SEVERED_FINGER_MODEL.instantiate() as Node3D
 	table_ante_holder.add_child(inst)
-	PSXMaterialHelper.apply_psx_materials(inst, "severed_finger", Color(0.95, 0.88, 0.84, 1.0), 0.5)
+	PSXMaterialHelper.apply_psx_materials(inst, "severed_finger", Color(0.95, 0.88, 0.84, 1.0), 0.45)
 
 	inst.global_position = from_world
 	inst.rotation = Vector3(randf_range(-0.3, 0.3), randf_range(0.0, TAU), randf_range(-0.2, 0.2))
 
-	# Line up neatly on the chopping block center of the wooden desk
-	var spread := 0.048
-	var offset_x := (float(slot_index) - float(total_slots - 1) * 0.5) * spread + randf_range(-0.008, 0.008)
-	var target_pos := Vector3(offset_x, 0.013, 0.055 + randf_range(-0.018, 0.018))
-	var target_rot := Vector3(0.0, randf_range(-0.55, 0.55) + (PI * 0.5 if slot_index % 2 == 0 else -PI * 0.5), randf_range(-0.08, 0.08))
+	# Settle cleanly along the front edge of the Chopping Block (y = 0.048)
+	var spread := 0.044
+	var offset_x := 0.04 + (float(slot_index) - float(total_slots - 1) * 0.5) * spread
+	var target_pos := Vector3(offset_x, 0.048, 0.115 + randf_range(-0.012, 0.012))
+	var target_rot := Vector3(0.0, randf_range(-0.5, 0.5) + PI * 0.5, randf_range(-0.06, 0.06))
 
-	var mid_pos := from_world.lerp(target_pos, 0.5) + Vector3(0.0, 0.11, 0.0)
+	var mid_pos := from_world.lerp(target_pos, 0.5) + Vector3(0.0, 0.09, 0.0)
 	var tw := create_tween()
 	tw.tween_property(inst, "global_position", mid_pos, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tw.parallel().tween_property(inst, "rotation", target_rot, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -279,7 +356,7 @@ func _clear_table_ante_meshes() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Phase 2 & 3: Crunchy RPS Throw, 3-Beat Pump, Hit-Stop & Finger Jar Physics
+# Phase 2: Crunchy Right-Hand RPS Clash
 # ---------------------------------------------------------------------------
 
 func _on_throw_selected(player_choice: ThrowChoice) -> void:
@@ -289,84 +366,179 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 	_update_ui()
 
 	var enemy_choice: ThrowChoice = (randi() % 3) as ThrowChoice
+	camera_rig.set_focus_look(Vector3(-2.5, -2.5, 0.0), -3.2)
 
-	# Slight camera lean-in during tension pump
-	camera_rig.set_focus_look(Vector3(-2.2, 0.0, 0.0), -3.2)
-
-	# 3-beat rhythmic table pump ("1... 2... 3...")
 	var beat_labels := ["1", "2", "3"]
 	for beat in range(3):
-		player_hand.play_pump_beat(beat)
-		enemy_hand.play_pump_beat(beat)
+		player_right_hand.play_pump_beat(beat)
+		enemy_right_hand.play_pump_beat(beat)
 		_show_callout(beat_labels[beat], "", Color(0.95, 0.88, 0.72), 0.24)
 		await get_tree().create_timer(0.135 - float(beat) * 0.012).timeout
 
-		player_hand.play_pump_slam(beat)
-		enemy_hand.play_pump_slam(beat)
+		player_right_hand.play_pump_slam(beat)
+		enemy_right_hand.play_pump_slam(beat)
 		camera_rig.add_trauma(0.18 + float(beat) * 0.07)
 		lamp_rig.add_impulse(0.45 + float(beat) * 0.2)
 		await get_tree().create_timer(0.115 - float(beat) * 0.01).timeout
 
-	# Simultaneous THROW REVEAL!
-	player_hand.play_throw(int(player_choice))
-	enemy_hand.play_throw(int(enemy_choice))
+	player_right_hand.play_throw(int(player_choice))
+	enemy_right_hand.play_throw(int(enemy_choice))
 	camera_rig.add_trauma(0.55)
-	lamp_rig.add_impulse(1.1)
+	lamp_rig.add_impulse(1.05)
 
 	var outcome := _evaluate_rps(player_choice, enemy_choice)
 	var detail_str := "%s  VS  %s" % [CHOICE_NAMES[int(player_choice)], CHOICE_NAMES[int(enemy_choice)]]
 
-	# Crisp hit-stop freeze frame + directional impact flash!
 	if outcome == 1:
 		_pulse_impact_light(Color(1.0, 0.86, 0.42), 4.2)
-		_trigger_screen_flash(Color(1.0, 0.84, 0.40), 0.42)
+		_trigger_screen_flash(Color(1.0, 0.84, 0.40), 0.40)
 	elif outcome == -1:
 		_pulse_impact_light(Color(1.0, 0.16, 0.14), 4.6)
 		_trigger_screen_flash(Color(0.96, 0.12, 0.12), 0.65)
 	else:
 		_pulse_impact_light(Color(0.85, 0.88, 0.92), 2.5)
-		_trigger_screen_flash(Color(0.85, 0.85, 0.90), 0.25)
+		_trigger_screen_flash(Color(0.85, 0.85, 0.90), 0.22)
 
 	await _do_hit_stop(0.072)
 
-	# Post-impact reactions & physical finger jar drops!
 	if outcome == 1:
 		_player_score += 1
-		_jar_count += 1
-		_total_fingers_won += 1
-		player_hand.play_win_punch()
-		enemy_hand.play_hit_recoil()
+		player_right_hand.play_win_punch()
+		enemy_right_hand.play_hit_recoil()
 		camera_rig.add_trauma(0.45)
-
-		# Glance subtly toward the Finger Jar as the severed finger drops in!
-		camera_rig.set_focus_look(Vector3(-3.0, 7.5, 0.0), -1.8)
-		finger_jar.drop_finger(0.06)
-		_show_callout("WIN  +1 FINGER", detail_str, Color(0.45, 0.98, 0.68), 1.05)
+		_show_callout("CLASH WON!", detail_str + "  —  PICK A FINGER TO CHOP", Color(0.45, 0.98, 0.68), 1.0)
+		_update_ui()
+		await get_tree().create_timer(0.65).timeout
+		await _begin_player_chop_selection()
+		return
 
 	elif outcome == -1:
 		_enemy_score += 1
-		player_hand.play_hit_recoil()
-		enemy_hand.play_win_punch()
+		player_right_hand.play_hit_recoil()
+		enemy_right_hand.play_win_punch()
 		camera_rig.add_trauma(0.68)
 		_show_callout("CLASH LOST", detail_str, Color(1.0, 0.32, 0.36), 1.05)
 
 	else:
-		player_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
-		enemy_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
+		player_right_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
+		enemy_right_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
 		camera_rig.add_trauma(0.32)
 		_show_callout("DRAW", detail_str, Color(0.90, 0.86, 0.78), 0.85)
 
 	_update_ui()
 	await get_tree().create_timer(0.88).timeout
+	await _after_clash_continue()
 
-	# Check match resolution (Best-of-3 / Best-of-5)
+
+# ---------------------------------------------------------------------------
+# Phase 3: Interactive Enemy Finger Selector & Player Cleaver Chop!
+# ---------------------------------------------------------------------------
+
+func _begin_player_chop_selection() -> void:
+	if enemy_left_hand.get_attached_count() <= 0:
+		enemy_left_hand.restore_all_fingers()
+
+	# Pull & pin the Enemy's Left Hand flat onto the Chopping Block with your Right Hand!
+	enemy_left_hand.move_to_world_transform(Vector3(0.03, 0.048, -0.105), Vector3(0.0, PI, 0.0))
+	enemy_left_hand.set_pose(HandController.Pose.ON_BLOCK)
+
+	player_right_hand.move_to_world_transform(Vector3(0.15, 0.088, -0.095), Vector3(0.0, 0.58, 0.0))
+	player_right_hand.set_pose(HandController.Pose.GRAB_PIN)
+
+	enemy_right_hand.set_pose(HandController.Pose.IDLE)
+	camera_rig.set_focus_look(Vector3(-6.5, 0.5, 0.0), -6.5)
+
+	await get_tree().create_timer(0.34).timeout
+
+	_chop_candidates = enemy_left_hand.get_attached_fingers_screen_order()
+	_chop_selected_idx = _chop_candidates.size() / 2
+	_phase = Phase.PLAYER_CHOP_SELECT
+	_apply_chop_highlight()
+	_update_ui()
+	_show_callout("PICK A FINGER", "[A / D] AIM CLEAVER   •   [SPACE] CHOP", Color(1.0, 0.86, 0.44), 1.4)
+
+
+func _cycle_chop_selection(dir: int) -> void:
+	if _phase != Phase.PLAYER_CHOP_SELECT or _chop_candidates.is_empty():
+		return
+	_chop_selected_idx = (_chop_selected_idx + dir + _chop_candidates.size()) % _chop_candidates.size()
+	_apply_chop_highlight()
+	_update_ui()
+
+
+func _apply_chop_highlight() -> void:
+	if _chop_candidates.is_empty():
+		return
+	var fname := _chop_candidates[_chop_selected_idx]
+	enemy_left_hand.highlight_finger(fname, Color(1.0, 0.85, 0.30))
+	cleaver_rig.hover_over_target(enemy_left_hand.get_finger_chop_world_pos(fname), false)
+
+
+func _on_confirm_player_chop() -> void:
+	if _phase != Phase.PLAYER_CHOP_SELECT or _chop_candidates.is_empty():
+		return
+	_phase = Phase.RESOLVING
+	_update_ui()
+
+	var fname := _chop_candidates[_chop_selected_idx]
+	var chop_pt := enemy_left_hand.get_finger_chop_world_pos(fname)
+
+	# Heavy Cleaver Wind-up & SLAM!!
+	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
+
+	var res: Dictionary = enemy_left_hand.sever_specific_finger(fname)
+	var sever_pos: Vector3 = res.get("world_pos", chop_pt)
+
+	camera_rig.add_trauma(0.82)
+	lamp_rig.add_impulse(1.4)
+	_pulse_impact_light(Color(1.0, 0.82, 0.35), 4.8)
+	_trigger_screen_flash(Color(1.0, 0.26, 0.18), 0.55)
+	_show_callout("SEVERED " + fname.to_upper() + "!", "+1 TO THE FINGER JAR", Color(0.45, 0.98, 0.68), 1.15)
+	await _do_hit_stop(0.08)
+
+	# Visual arc from the Chopping Block into the open Finger Jar -> RigidBody3D drop!
+	_jar_count += 1
+	_total_fingers_won += 1
+	_update_ui()
+
+	camera_rig.set_focus_look(Vector3(-3.0, 8.0, 0.0), -2.5)
+	_launch_visual_finger_into_jar(sever_pos)
+	finger_jar.drop_finger(0.20)
+
+	await get_tree().create_timer(0.42).timeout
+	cleaver_rig.lift_after_chop()
+	enemy_left_hand.clear_finger_highlight()
+	enemy_left_hand.return_to_home()
+	enemy_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	player_right_hand.return_to_home()
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+
+	await get_tree().create_timer(0.45).timeout
+	await _after_clash_continue()
+
+
+func _launch_visual_finger_into_jar(from_world: Vector3) -> void:
+	var fly := SEVERED_FINGER_MODEL.instantiate() as Node3D
+	table_ante_holder.add_child(fly)
+	PSXMaterialHelper.apply_psx_materials(fly, "severed_finger", Color(0.95, 0.90, 0.86, 1.0), 0.45)
+	fly.global_position = from_world
+	var jar_mouth := finger_jar.global_position + Vector3(0.0, 0.30, 0.0)
+	var apex := from_world.lerp(jar_mouth, 0.5) + Vector3(0.0, 0.18, 0.0)
+	var tw := create_tween()
+	tw.tween_property(fly, "global_position", apex, 0.11).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(fly, "rotation", Vector3(2.2, 3.8, 1.4), 0.21)
+	tw.tween_property(fly, "global_position", jar_mouth, 0.10).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(fly.queue_free)
+
+
+func _after_clash_continue() -> void:
 	if _player_score >= _wins_needed:
 		await _resolve_match_win()
 	elif _enemy_score >= _wins_needed:
 		await _resolve_match_loss()
 	else:
-		player_hand.set_pose(player_hand.Pose.IDLE)
-		enemy_hand.set_pose(enemy_hand.Pose.IDLE)
+		player_right_hand.set_pose(HandController.Pose.IDLE)
+		enemy_right_hand.set_pose(HandController.Pose.IDLE)
 		camera_rig.reset_focus()
 		_phase = Phase.CHOOSE
 		_update_ui()
@@ -389,28 +561,25 @@ func _do_hit_stop(real_seconds: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# Match End -> Jar Payout / Enemy Sweep -> Between Rounds (Reattach)
+# Match End -> Jar Payout / Enemy Sweep -> Between Rounds (Reattach Left Hand)
 # ---------------------------------------------------------------------------
 
 func _resolve_match_win() -> void:
-	_last_match_won = true
 	camera_rig.set_focus_look(Vector3(-3.5, 9.5, 0.0), -2.2)
 
-	# Reclaim anted fingers from the desk + 1 bonus trophy finger into the Finger Jar!
 	var reclaim_count := _anted_this_round
 	var bonus_trophy := 1
 	var total_drop := reclaim_count + bonus_trophy
 
 	_show_callout("MATCH WON!", "+%d TO THE JAR" % total_drop, Color(1.0, 0.86, 0.42), 1.45)
 
-	# Animate table ante fingers hopping off the wood into the jar
 	var idx := 0
 	for ante_node in _table_ante_nodes:
 		if is_instance_valid(ante_node):
-			var target := finger_jar.global_position + Vector3(0.0, 0.28, 0.0)
+			var target := finger_jar.global_position + Vector3(0.0, 0.30, 0.0)
 			var tw := create_tween()
-			tw.tween_property(ante_node, "global_position", target, 0.22).set_delay(float(idx) * 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-			tw.parallel().tween_property(ante_node, "scale", Vector3.ONE * 0.1, 0.22).set_delay(float(idx) * 0.12)
+			tw.tween_property(ante_node, "global_position", target, 0.22).set_delay(float(idx) * 0.16).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			tw.parallel().tween_property(ante_node, "scale", Vector3.ONE * 0.1, 0.22).set_delay(float(idx) * 0.16)
 			tw.tween_callback(ante_node.queue_free)
 		idx += 1
 	_table_ante_nodes.clear()
@@ -418,16 +587,16 @@ func _resolve_match_win() -> void:
 	for i in range(total_drop):
 		_jar_count += 1
 		_total_fingers_won += 1
-		finger_jar.drop_finger(0.14 + float(i) * 0.14)
+		finger_jar.drop_finger(0.18 + float(i) * 0.22)
 		camera_rig.add_trauma(0.16)
 		_update_ui()
 
-	await get_tree().create_timer(0.35 + float(total_drop) * 0.15).timeout
+	await get_tree().create_timer(0.40 + float(total_drop) * 0.22).timeout
 
 	if _jar_count >= _round_quota:
 		_round_cleared_flag = true
 		_rounds_cleared += 1
-		_show_callout("QUOTA CLEARED", "REATTACH FINGERS OR ADVANCE", Color(0.45, 0.98, 0.68), 1.6)
+		_show_callout("QUOTA CLEARED", "REATTACH LEFT HAND OR ADVANCE", Color(0.45, 0.98, 0.68), 1.6)
 	else:
 		_round_cleared_flag = false
 		_show_callout("NEED %d IN JAR" % _round_quota, "PLAY AGAIN TO CLEAR QUOTA", Color(1.0, 0.82, 0.42), 1.6)
@@ -436,17 +605,15 @@ func _resolve_match_win() -> void:
 
 
 func _resolve_match_loss() -> void:
-	_last_match_won = false
 	_round_cleared_flag = false
 	camera_rig.reset_focus()
 
-	enemy_hand.play_sweep_steal()
+	enemy_right_hand.play_sweep_steal()
 	camera_rig.add_trauma(0.75)
 	lamp_rig.add_impulse(1.3)
 	_trigger_screen_flash(Color(0.92, 0.10, 0.12), 0.72)
 	_show_callout("ANTE LOST", "THE DEALER TAKES YOUR FINGERS", Color(1.0, 0.30, 0.34), 1.45)
 
-	# Sweep the table ante fingers across the desk into the darkness!
 	for ante_node in _table_ante_nodes:
 		if is_instance_valid(ante_node):
 			var sweep_target := ante_node.global_position + Vector3(randf_range(-0.18, 0.18), 0.02, -0.58)
@@ -458,7 +625,7 @@ func _resolve_match_loss() -> void:
 
 	await get_tree().create_timer(1.15).timeout
 
-	if player_hand.get_attached_count() + _jar_count <= 0:
+	if player_left_hand.get_attached_count() + _jar_count <= 0:
 		_enter_game_over()
 	else:
 		_enter_between_rounds()
@@ -466,27 +633,30 @@ func _resolve_match_loss() -> void:
 
 func _enter_between_rounds() -> void:
 	_phase = Phase.BETWEEN_ROUNDS
-	enemy_hand.set_pose(enemy_hand.Pose.IDLE)
-	# Tilt player hand nicely into the spotlight so missing fingers / reattaching feel super tactile!
-	player_hand.set_pose(player_hand.Pose.INSPECT)
-	camera_rig.set_focus_look(Vector3(-7.0, 3.0, 0.0), -2.5)
+	enemy_right_hand.set_pose(HandController.Pose.IDLE)
+	enemy_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+	# Lift Player's Left Hand clearly into the volumetric light so missing fingers & reattaching feel tactile!
+	player_left_hand.move_to_world_transform(Vector3(-0.10, 0.06, 0.24), Vector3(0.0, -0.12, 0.0))
+	player_left_hand.set_pose(HandController.Pose.INSPECT)
+	camera_rig.set_focus_look(Vector3(-5.0, 3.5, 0.0), -2.5)
 	_update_ui()
 
 
 func _on_reattach_pressed() -> void:
 	if _phase != Phase.BETWEEN_ROUNDS:
 		return
-	if player_hand.get_missing_count() <= 0 or _jar_count <= 0:
+	if player_left_hand.get_missing_count() <= 0 or _jar_count <= 0:
 		return
 
 	_jar_count -= 1
 	finger_jar.pop_one_finger()
-	var res: Dictionary = player_hand.reattach_finger()
+	var res: Dictionary = player_left_hand.reattach_finger()
 	if res.get("reattached", false):
 		camera_rig.add_trauma(0.28)
 		lamp_rig.add_impulse(0.42)
 		_pulse_impact_light(Color(1.0, 0.88, 0.62), 2.2)
-		_show_callout("REATTACHED " + String(res["name"]).to_upper(), "%d / 5 ON HAND" % player_hand.get_attached_count(), Color(0.98, 0.90, 0.68), 0.85)
+		_show_callout("REATTACHED " + String(res["name"]).to_upper(), "LEFT HAND %d / 5" % player_left_hand.get_attached_count(), Color(0.98, 0.90, 0.68), 0.85)
 	_update_ui()
 
 
@@ -501,9 +671,9 @@ func _on_continue_pressed() -> void:
 
 func _enter_game_over() -> void:
 	_phase = Phase.GAME_OVER
-	player_hand.set_pose(player_hand.Pose.INSPECT)
-	enemy_hand.set_pose(enemy_hand.Pose.IDLE)
-	camera_rig.set_focus_look(Vector3(-8.0, 0.0, 0.0), 4.0)
+	player_left_hand.set_pose(HandController.Pose.INSPECT)
+	enemy_right_hand.set_pose(HandController.Pose.IDLE)
+	camera_rig.set_focus_look(Vector3(-7.0, 0.0, 0.0), 4.0)
 	_trigger_screen_flash(Color(0.85, 0.08, 0.10), 0.85)
 	_update_ui()
 	_show_callout("CHOPPED.", "ROUNDS CLEARED: %d   •   FINGERS WON: %d" % [_rounds_cleared, _total_fingers_won], Color(1.0, 0.28, 0.32), 0.0)
@@ -519,26 +689,31 @@ func _update_ui() -> void:
 	score_label.text = "YOU %s   VS   %s FOE" % [_format_pips(_player_score, _wins_needed), _format_pips(_enemy_score, _wins_needed)]
 
 	var quota_met := _jar_count >= _round_quota
-	jar_label.text = "JAR %d / %d  •  HAND %d/5" % [_jar_count, _round_quota, player_hand.get_attached_count()]
+	jar_label.text = "JAR %d / %d  •  L-HAND %d/5" % [_jar_count, _round_quota, player_left_hand.get_attached_count()]
 	jar_label.modulate = Color(0.45, 0.98, 0.68) if quota_met else Color(0.96, 0.88, 0.72)
 
 	ante_panel.visible = (_phase == Phase.ANTE)
 	rps_panel.visible = (_phase == Phase.CHOOSE)
+	chop_panel.visible = (_phase == Phase.PLAYER_CHOP_SELECT)
 	between_panel.visible = (_phase == Phase.BETWEEN_ROUNDS)
 	gameover_panel.visible = (_phase == Phase.GAME_OVER)
 
 	if _phase == Phase.ANTE:
-		var total_avail: int = player_hand.get_attached_count() + _jar_count
+		var total_avail: int = player_left_hand.get_attached_count() + _jar_count
 		var pay := mini(_ante_required, total_avail)
 		var plural := "FINGER" if pay == 1 else "FINGERS"
 		ante_button.text = "[SPACE] ANTE %d %s" % [pay, plural]
 
+	elif _phase == Phase.PLAYER_CHOP_SELECT and not _chop_candidates.is_empty():
+		var target_name := _chop_candidates[_chop_selected_idx].to_upper()
+		chop_confirm_button.text = "[SPACE] CHOP %s" % target_name
+
 	elif _phase == Phase.BETWEEN_ROUNDS:
-		var missing: int = player_hand.get_missing_count()
+		var missing: int = player_left_hand.get_missing_count()
 		reattach_button.visible = (missing > 0)
 		reattach_button.disabled = (_jar_count <= 0)
 		if missing > 0:
-			reattach_button.text = "[R] REATTACH FINGER (%d/5)" % player_hand.get_attached_count()
+			reattach_button.text = "[R] REATTACH L-HAND (%d/5)" % player_left_hand.get_attached_count()
 
 		if _round_cleared_flag:
 			var next_ante := mini(_round_num + 1, 5)
