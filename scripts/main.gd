@@ -17,6 +17,10 @@ enum ThrowChoice {
 
 const CHOICE_NAMES: Array[String] = ["ROCK", "PAPER", "SCISSORS"]
 const SEVERED_FINGER_MODEL := preload("res://assets/models/severed_finger.glb")
+const CURSOR_FINGER_TEX := preload("res://assets/ui/cursor_finger.png")
+const CURSOR_CLEAVER_TEX := preload("res://assets/ui/cursor_cleaver.png")
+const CURSOR_FINGER_HOTSPOT := Vector2(4, 4)
+const CURSOR_CLEAVER_HOTSPOT := Vector2(4, 16)
 
 # 3D Scene References
 @onready var audio: AudioManager = $AudioManager
@@ -89,6 +93,9 @@ var _screen_flash_amount: float = 0.0
 var _screen_flash_color: Color = Color(0.95, 0.15, 0.12)
 var _impact_light_energy: float = 0.0
 var _callout_fade_tween: Tween = null
+var _active_cursor_mode: int = -1
+var _cursor_finger_tex: Texture2D = null
+var _cursor_cleaver_tex: Texture2D = null
 
 
 func _ready() -> void:
@@ -113,6 +120,9 @@ func _ready() -> void:
 	dev_menu.request_drop_jar_finger.connect(_dev_drop_jar_finger)
 	dev_menu.request_restore_fingers.connect(_dev_restore_all_fingers)
 
+	_cursor_finger_tex = _prepare_cursor_texture(CURSOR_FINGER_TEX)
+	_cursor_cleaver_tex = _prepare_cursor_texture(CURSOR_CLEAVER_TEX)
+	_update_cursor()
 	_start_new_run()
 
 
@@ -121,6 +131,8 @@ func _exit_tree() -> void:
 
 
 func _process(delta: float) -> void:
+	_update_cursor()
+
 	if _screen_flash_amount > 0.001:
 		_screen_flash_amount = maxf(_screen_flash_amount - delta * 3.8, 0.0)
 		var mat := subviewport_container.material as ShaderMaterial
@@ -133,9 +145,82 @@ func _process(delta: float) -> void:
 		impact_light.light_energy = _impact_light_energy
 
 
+func _prepare_cursor_texture(src: Texture2D) -> Texture2D:
+	if src == null:
+		return null
+	var img := src.get_image()
+	if img == null:
+		return src
+	if img.is_compressed():
+		img.decompress()
+	return ImageTexture.create_from_image(img)
+
+
+func _update_cursor() -> void:
+	var want_cleaver := (_phase == Phase.PLAYER_CHOP_SELECT) and (dev_menu == null or not dev_menu.is_menu_open())
+	var mode := 1 if want_cleaver else 0
+	if mode == _active_cursor_mode:
+		return
+	_active_cursor_mode = mode
+	var tex: Texture2D = _cursor_cleaver_tex if want_cleaver else _cursor_finger_tex
+	var hotspot: Vector2 = CURSOR_CLEAVER_HOTSPOT if want_cleaver else CURSOR_FINGER_HOTSPOT
+	if tex != null:
+		Input.set_custom_mouse_cursor(tex, Input.CURSOR_ARROW, hotspot)
+		Input.set_custom_mouse_cursor(tex, Input.CURSOR_POINTING_HAND, hotspot)
+
+
+func _pick_finger_under_mouse(window_pos: Vector2) -> int:
+	if _chop_candidates.is_empty():
+		return -1
+	var sv := subviewport_container.get_child(0) as SubViewport
+	if sv == null or subviewport_container.size.x <= 0.0 or subviewport_container.size.y <= 0.0:
+		return -1
+	var local_pos := window_pos - subviewport_container.global_position
+	var sv_pos := Vector2(
+		local_pos.x * (float(sv.size.x) / subviewport_container.size.x),
+		local_pos.y * (float(sv.size.y) / subviewport_container.size.y)
+	)
+	var best_idx := -1
+	var best_dist := float(sv.size.x) * 0.065
+	for i in range(_chop_candidates.size()):
+		var wpos := enemy_left_hand.get_finger_chop_world_pos(_chop_candidates[i])
+		if camera_rig.is_position_behind(wpos):
+			continue
+		var screen_pt := camera_rig.unproject_position(wpos)
+		var d := sv_pos.distance_to(screen_pt)
+		if d < best_dist:
+			best_dist = d
+			best_idx = i
+	return best_idx
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if dev_menu.is_typing_notes():
 		return
+
+	# Allow hovering and clicking fingers directly with the Cleaver cursor during selection
+	if _phase == Phase.PLAYER_CHOP_SELECT and not dev_menu.is_menu_open():
+		if event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			var hovered := _pick_finger_under_mouse(mm.position)
+			if hovered >= 0 and hovered != _chop_selected_idx:
+				_chop_selected_idx = hovered
+				_apply_chop_highlight()
+				audio.play_finger_select_tick()
+				_update_ui()
+			return
+		if event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				var clicked := _pick_finger_under_mouse(mb.position)
+				if clicked >= 0:
+					if clicked != _chop_selected_idx:
+						_chop_selected_idx = clicked
+						_apply_chop_highlight()
+						_update_ui()
+					_on_confirm_player_chop()
+			return
+
 	if not (event is InputEventKey):
 		return
 	var key := event as InputEventKey
@@ -290,17 +375,19 @@ func _on_ante_pressed() -> void:
 	for i in range(to_pay):
 		var spawn_from := Vector3(0.03, 0.05, 0.05)
 		if player_left_hand.get_attached_count() > 0:
-			audio.start_chop_windup()
 			var candidates := player_left_hand.get_attached_fingers_screen_order()
 			var chosen_name := candidates[randi() % candidates.size()]
 			var scan_steps := mini(candidates.size() + 2, 6)
+			var prev_scan_name := ""
 			for step in range(scan_steps):
 				var scan_name := candidates[step % candidates.size()]
 				if step == scan_steps - 1:
 					scan_name = chosen_name
 				player_left_hand.highlight_finger(scan_name, Color(1.0, 0.2, 0.18))
 				cleaver_rig.hover_over_target(player_left_hand.get_finger_chop_world_pos(scan_name), true)
-				audio.play_finger_select_tick()
+				if scan_name != prev_scan_name:
+					audio.play_finger_select_tick()
+					prev_scan_name = scan_name
 				await get_tree().create_timer(0.16 if step < scan_steps - 1 else 0.34).timeout
 
 			# CHOP!!
@@ -480,17 +567,18 @@ func _begin_player_chop_selection() -> void:
 	_chop_candidates = enemy_left_hand.get_attached_fingers_screen_order()
 	_chop_selected_idx = _chop_candidates.size() / 2
 	_phase = Phase.PLAYER_CHOP_SELECT
-	audio.start_chop_windup()
 	_apply_chop_highlight()
-	audio.play_finger_select_tick()
 	_update_ui()
-	_show_callout("PICK A FINGER", "[A / D] AIM CLEAVER   •   [SPACE] CHOP", Color(1.0, 0.86, 0.44), 1.4)
+	_show_callout("PICK A FINGER", "HOVER / [A / D] AIM   •   CLICK / [SPACE] CHOP", Color(1.0, 0.86, 0.44), 1.4)
 
 
 func _cycle_chop_selection(dir: int) -> void:
 	if _phase != Phase.PLAYER_CHOP_SELECT or _chop_candidates.is_empty():
 		return
-	_chop_selected_idx = (_chop_selected_idx + dir + _chop_candidates.size()) % _chop_candidates.size()
+	var new_idx := (_chop_selected_idx + dir + _chop_candidates.size()) % _chop_candidates.size()
+	if new_idx == _chop_selected_idx:
+		return
+	_chop_selected_idx = new_idx
 	_apply_chop_highlight()
 	audio.play_finger_select_tick()
 	_update_ui()
