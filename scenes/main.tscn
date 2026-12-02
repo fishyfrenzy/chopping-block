@@ -143,7 +143,7 @@ far = 16.0
 script = ExtResource("3_cam")
 
 [node name="OverheadLamp" type="Node3D" parent="PSXViewportContainer/SubViewport/World"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.38, -0.04)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.48, -0.04)
 script = ExtResource("4_lamp_script")
 
 [node name="LampModel" parent="PSXViewportContainer/SubViewport/World/OverheadLamp" instance=ExtResource("5_lamp_model")]
@@ -151,12 +151,12 @@ script = ExtResource("4_lamp_script")
 [node name="OverheadSpot" type="SpotLight3D" parent="PSXViewportContainer/SubViewport/World/OverheadLamp"]
 transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, -0.82, 0)
 light_color = Color(1, 0.87, 0.64, 1)
-light_energy = 7.5
+light_energy = 8.5
 shadow_enabled = true
 shadow_bias = 0.025
-spot_range = 3.2
+spot_range = 3.5
 spot_attenuation = 1.1
-spot_angle = 44.0
+spot_angle = 45.0
 spot_angle_attenuation = 1.35
 
 [node name="BulbGlow" type="OmniLight3D" parent="PSXViewportContainer/SubViewport/World/OverheadLamp"]
@@ -174,7 +174,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.03, 0)
 shape = SubResource("BoxShape3D_desk")
 
 [node name="PlayerHand" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("7_hand")]
-transform = Transform3D(1.25, 0, 0, 0, 1.25, 0, 0, 0, 1.25, 0.04, 0.018, 0.27)
+transform = Transform3D(1.25, 0, 0, 0, 1.25, 0, 0, 0, 1.25, 0.04, 0.018, 0.305)
 
 [node name="EnemyHand" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("7_hand")]
 transform = Transform3D(-1.25, 0, 0, 0, 1.25, 0, 0, 0, -1.25, -0.04, 0.018, -0.27)
@@ -222,7 +222,7 @@ theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.95)
 theme_override_constants/shadow_offset_x = 2
 theme_override_constants/shadow_offset_y = 2
 theme_override_font_sizes/font_size = 20
-text = "YOU ○ ○   VS   ○ ○ FOE"
+text = "YOU [ ] [ ]   VS   [ ] [ ] FOE"
 horizontal_alignment = 1
 
 [node name="JarLabel" type="Label" parent="HUD/TopBar"]

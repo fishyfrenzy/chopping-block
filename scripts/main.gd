@@ -552,7 +552,7 @@ func _format_pips(filled: int, total: int) -> String:
 	for i in range(total):
 		if i > 0:
 			s += " "
-		s += "●" if i < filled else "○"
+		s += "[*]" if i < filled else "[ ]"
 	return s
 
 

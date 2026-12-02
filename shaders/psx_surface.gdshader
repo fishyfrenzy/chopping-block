@@ -36,5 +36,6 @@ void fragment() {
 	ALBEDO = mix(base.rgb, flash_color, flash_amount);
 	ROUGHNESS = roughness_value;
 	METALLIC = metallic_value;
+	SPECULAR = 0.08;
 	EMISSION = emission_color * emission_energy + flash_color * (flash_amount * 1.35);
 }
