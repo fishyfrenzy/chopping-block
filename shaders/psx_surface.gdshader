@@ -37,5 +37,6 @@ void fragment() {
 	ROUGHNESS = roughness_value;
 	METALLIC = metallic_value;
 	SPECULAR = 0.08;
-	EMISSION = emission_color * emission_energy + flash_color * (flash_amount * 1.35);
+	vec3 em_base = use_texture ? (base.rgb * emission_color) : emission_color;
+	EMISSION = em_base * emission_energy + flash_color * (flash_amount * 1.35);
 }

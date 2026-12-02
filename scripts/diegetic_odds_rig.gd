@@ -155,32 +155,24 @@ func _process(delta: float) -> void:
 
 	scale = Vector3.ONE * lerpf(0.01, 1.0, _vis_alpha)
 	if _ambient_glow != null:
-		_ambient_glow.light_energy = 0.55 * _vis_alpha
+		_ambient_glow.light_energy = 0.28 * _vis_alpha
 
 	for i in range(3):
 		var is_dom := (i == _dominant_idx)
 		var phase := float(i) * 1.85
 		var bob := sin(_time * (2.6 if is_dom else 1.9) + phase) * (0.0065 if is_dom else 0.004)
 		var pivot := _totem_pivots[i]
-		pivot.position.y = 0.012 + bob
-		# Gentle showcase rotation (rock spins full 360, paper & scissors sway gracefully so silhouettes stay razor-clear!)
+		pivot.position.y = 0.016 + bob
+		# Gentle showcase rotation (rock spins full 360, paper & scissors sway gracefully so textures & silhouettes stay razor-clear!)
 		if i == 0:
 			pivot.rotation.y = _time * 0.85
 			pivot.rotation.x = sin(_time * 1.1) * 0.16
 		else:
-			pivot.rotation.y = sin(_time * 1.35 + phase) * 0.42
-			pivot.rotation.x = sin(_time * 1.1 + phase) * 0.08
-		var s := 1.18 if is_dom else 0.98
+			pivot.rotation.y = sin(_time * 1.35 + phase) * 0.34
+			pivot.rotation.x = sin(_time * 1.1 + phase) * 0.06
+		var s := 1.36 if is_dom else 1.12
 		pivot.scale = Vector3.ONE * s
 
 		var halo_mat := _halo_mats[i]
-		halo_mat.albedo_color = Color(1.0, 0.84, 0.34, (0.62 if is_dom else 0.28) * _vis_alpha)
-		_halo_rings[i].scale = Vector3.ONE * (1.15 if is_dom else 0.92)
-
-		var fmats: Array = _totem_mats[i]
-		var gleam := (0.20 + 0.14 * (0.5 + 0.5 * sin(_time * 4.5))) if is_dom else 0.04
-		var typed_mats: Array[ShaderMaterial] = []
-		for m in fmats:
-			if m is ShaderMaterial:
-				typed_mats.append(m)
-		PSXMaterialHelper.set_flash(typed_mats, Color(1.0, 0.86, 0.42), gleam)
+		halo_mat.albedo_color = Color(1.0, 0.84, 0.34, (0.68 if is_dom else 0.26) * _vis_alpha)
+		_halo_rings[i].scale = Vector3.ONE * (1.24 if is_dom else 0.96)

@@ -1359,8 +1359,8 @@ def build_lucky_ring():
     root.add_child(SceneNode("Ring_Gem", m_gem))
 
     materials = [
-        {"name": "LuckyGold", "baseColorFactor": [0.96, 0.78, 0.28, 1.0], "roughnessFactor": 0.28, "metallicFactor": 0.88, "emissiveFactor": [0.18, 0.13, 0.03]},
-        {"name": "LuckyGem", "baseColorFactor": [1.0, 0.90, 0.45, 1.0], "roughnessFactor": 0.16, "metallicFactor": 0.20, "emissiveFactor": [0.55, 0.42, 0.12]},
+        {"name": "LuckyGold", "baseColorFactor": [0.96, 0.78, 0.28, 1.0], "roughnessFactor": 0.28, "metallicFactor": 0.88, "emissiveFactor": [0.42, 0.40, 0.34]},
+        {"name": "LuckyGem", "baseColorFactor": [1.0, 0.90, 0.45, 1.0], "roughnessFactor": 0.16, "metallicFactor": 0.20, "emissiveFactor": [0.85, 0.80, 0.65]},
     ]
     return root, materials, regions
 
@@ -1415,7 +1415,7 @@ def build_rps_icon_rock():
     root = SceneNode("RPSIconRock")
     root.add_child(SceneNode("Rock_Mesh", m_rock))
     materials = [
-        {"name": "RockTotemMat", "baseColorFactor": [0.80, 0.72, 0.56, 1.0], "roughnessFactor": 0.78, "metallicFactor": 0.12, "emissiveFactor": [0.16, 0.13, 0.07]},
+        {"name": "RockTotemMat", "baseColorFactor": [0.80, 0.72, 0.56, 1.0], "roughnessFactor": 0.78, "metallicFactor": 0.12, "emissiveFactor": [0.46, 0.44, 0.40]},
     ]
     return root, materials, regions
 
@@ -1427,38 +1427,55 @@ def build_rps_icon_paper():
     regions.extend([r_page, r_seal])
 
     m_paper = MeshData("PaperTotem", material_index=0)
-    # Gently S-curved vertical parchment sheet (visible cleanly from front & back)
+    # Gently S-curved vertical parchment sheet with CONTINUOUS V mapping (0.0 top -> 1.0 bottom)
+    # so the full occult parchment sigil & tally marks map 1-to-1 cleanly across the scroll!
     segs_y = 6
-    w = 0.044
-    h = 0.054
+    w = 0.046
+    h = 0.056
     thick = 0.0036
-    all_page = {k: (r_page.rect, r_page) for k in ("top", "bottom", "front", "back", "left", "right")}
+    u0, v0_all, u1, v1_all = r_page.rect
+    edge_rect = (u0, v0_all, u0 + 0.08, v0_all + 0.08)
     for s in range(segs_y):
         t0, t1 = s / segs_y, (s + 1) / segs_y
         y0, y1 = -h * 0.5 + t0 * h, -h * 0.5 + t1 * h
-        z0 = math.sin(t0 * math.pi * 1.45) * 0.0065
-        z1 = math.sin(t1 * math.pi * 1.45) * 0.0065
+        z0 = math.sin(t0 * math.pi * 1.45) * 0.0055
+        z1 = math.sin(t1 * math.pi * 1.45) * 0.0055
+        # Top of sheet (t=1) maps to v0_all, bottom (t=0) maps to v1_all!
+        va = v1_all + (v0_all - v1_all) * t1
+        vb = v1_all + (v0_all - v1_all) * t0
+        seg_rect = (u0, va, u1, vb)
+        seg_faces = {
+            "front": (seg_rect, r_page),
+            "back": (seg_rect, r_page),
+            "top": (edge_rect, r_page),
+            "bottom": (edge_rect, r_page),
+            "left": (edge_rect, r_page),
+            "right": (edge_rect, r_page),
+        }
         add_tapered_box(
             m_paper,
             -w * 0.5, w * 0.5, z0 - thick * 0.5, z0 + thick * 0.5, y0,
             -w * 0.5, w * 0.5, z1 - thick * 0.5, z1 + thick * 0.5, y1,
-            all_page,
+            seg_faces,
         )
-    # Curled top & bottom scroll dowels
-    add_box(m_paper, 0.0,  h * 0.5 + 0.002, math.sin(1.45 * math.pi) * 0.0065, w + 0.008, 0.008, 0.009, all_page)
-    add_box(m_paper, 0.0, -h * 0.5 - 0.002, 0.0, w + 0.008, 0.008, 0.009, all_page)
+    # Curled top & bottom scroll dowels using top/bottom strips of parchment
+    top_dowel = {k: ((u0, v0_all, u1, v0_all + 0.12), r_page) for k in ("top", "bottom", "front", "back", "left", "right")}
+    bot_dowel = {k: ((u0, v1_all - 0.12, u1, v1_all), r_page) for k in ("top", "bottom", "front", "back", "left", "right")}
+    add_box(m_paper, 0.0,  h * 0.5 + 0.002, math.sin(1.45 * math.pi) * 0.0055, w + 0.008, 0.007, 0.008, top_dowel)
+    add_box(m_paper, 0.0, -h * 0.5 - 0.002, 0.0, w + 0.008, 0.007, 0.008, bot_dowel)
 
-    # Raised wax seal stamp on the front center
+    # Raised crimson wax seal stamp near bottom-right of the front face so it doesn't cover the center sigil!
     m_seal = MeshData("PaperSeal", material_index=1)
-    all_seal = {k: (r_seal.rect, r_seal) for k in ("top", "bottom", "front", "back", "left", "right")}
-    add_box(m_seal, 0.0, -0.004, 0.0072, 0.014, 0.014, 0.005, all_seal)
+    seal_center_rect = (0.72, 0.30, 0.96, 0.66)
+    all_seal = {k: (seal_center_rect, r_seal) for k in ("top", "bottom", "front", "back", "left", "right")}
+    add_box(m_seal, 0.011, -0.014, 0.0068, 0.014, 0.014, 0.0045, all_seal)
 
     root = SceneNode("RPSIconPaper")
     root.add_child(SceneNode("Paper_Sheet", m_paper))
     root.add_child(SceneNode("Paper_Seal", m_seal))
     materials = [
-        {"name": "PaperTotemMat", "baseColorFactor": [0.95, 0.88, 0.72, 1.0], "roughnessFactor": 0.82, "metallicFactor": 0.02, "emissiveFactor": [0.22, 0.18, 0.10]},
-        {"name": "PaperSealMat", "baseColorFactor": [0.76, 0.16, 0.18, 1.0], "roughnessFactor": 0.55, "metallicFactor": 0.08, "emissiveFactor": [0.22, 0.04, 0.04]},
+        {"name": "PaperTotemMat", "baseColorFactor": [0.95, 0.88, 0.72, 1.0], "roughnessFactor": 0.82, "metallicFactor": 0.02, "emissiveFactor": [0.44, 0.42, 0.38]},
+        {"name": "PaperSealMat", "baseColorFactor": [0.76, 0.16, 0.18, 1.0], "roughnessFactor": 0.55, "metallicFactor": 0.08, "emissiveFactor": [0.42, 0.36, 0.36]},
     ]
     return root, materials, regions
 
@@ -1505,8 +1522,8 @@ def build_rps_icon_scissors():
     root.add_child(make_half(1.0))
     root.add_child(SceneNode("Shear_Pivot", m_pivot))
     materials = [
-        {"name": "ScissorsBladeMat", "baseColorFactor": [0.88, 0.90, 0.94, 1.0], "roughnessFactor": 0.32, "metallicFactor": 0.82, "emissiveFactor": [0.16, 0.17, 0.20]},
-        {"name": "ScissorsBrassMat", "baseColorFactor": [0.90, 0.72, 0.30, 1.0], "roughnessFactor": 0.38, "metallicFactor": 0.76, "emissiveFactor": [0.20, 0.15, 0.05]},
+        {"name": "ScissorsBladeMat", "baseColorFactor": [0.88, 0.90, 0.94, 1.0], "roughnessFactor": 0.32, "metallicFactor": 0.82, "emissiveFactor": [0.46, 0.46, 0.48]},
+        {"name": "ScissorsBrassMat", "baseColorFactor": [0.90, 0.72, 0.30, 1.0], "roughnessFactor": 0.38, "metallicFactor": 0.76, "emissiveFactor": [0.46, 0.44, 0.38]},
     ]
     return root, materials, regions
 
