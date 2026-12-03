@@ -273,6 +273,29 @@ func play_peg_click() -> void:
 	_play_one_shot(SELECT_STREAMS[4], -7.5 + sfx_trim_db, randf_range(0.95, 1.08), 0.0)
 
 
+func play_flap_flip() -> void:
+	# Crisp cardboard / enamel flip-card clack on the HOME / AWAY scoreboard
+	_play_one_shot(SELECT_STREAMS[4], -5.5 + sfx_trim_db, randf_range(1.22, 1.42), 0.0)
+	_play_one_shot(SELECT_STREAMS[2], -11.5 + sfx_trim_db, randf_range(1.45, 1.65), 0.0)
+
+
+func play_chair_scrape() -> void:
+	# Low gritty wooden stool scrape when an opponent stands up or sits down
+	_play_one_shot(SELECT_STREAMS[4], -5.0 + sfx_trim_db, randf_range(0.46, 0.58), 0.0)
+	_play_one_shot(SELECT_STREAMS[3], -9.5 + sfx_trim_db, randf_range(0.55, 0.68), 0.0)
+
+
+func play_footstep(extra_db: float = 0.0) -> void:
+	# Hollow basement floorboard footstep
+	_play_one_shot(SELECT_STREAMS[4], -6.0 + extra_db + sfx_trim_db, randf_range(0.60, 0.76), 0.0)
+
+
+func play_coat_rustle() -> void:
+	# Soft muffled fabric whoosh / pocket drop sound
+	_play_one_shot(SELECT_STREAMS[0], -8.5 + sfx_trim_db, randf_range(0.68, 0.84), 0.0)
+	_play_one_shot(SELECT_STREAMS[4], -12.0 + sfx_trim_db, randf_range(0.82, 0.96), 0.0)
+
+
 func _build_bulb_hum_stream() -> void:
 	# 1.0 second exact-integer-cycle 60Hz + 120Hz + subtle filament buzz seamless loop
 	var sample_rate := 22050

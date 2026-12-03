@@ -9,6 +9,7 @@ enum Phase {
 	TIE_CHOP_ENEMY_SELECT,
 	RESOLVING,
 	BETWEEN_ROUNDS,
+	SHOP,
 	GAME_OVER,
 }
 
@@ -52,7 +53,10 @@ const PROFILE_PATH := "user://chopping_block_profile.json"
 @onready var cleaver_rig: CleaverRig = $PSXViewportContainer/SubViewport/World/CleaverRig
 @onready var finger_jar: FingerJarRig = $PSXViewportContainer/SubViewport/World/FingerJarRig
 @onready var pot_tray: PotTrayRig = $PSXViewportContainer/SubViewport/World/PotTrayRig
-@onready var score_board: ScoreBoardRig = $PSXViewportContainer/SubViewport/World/ScoreBoardRig
+@onready var flap_board: FlapScoreboardRig = $PSXViewportContainer/SubViewport/World/FlapScoreboardRig
+@onready var smoke_callout: SmokeCalloutRig = $PSXViewportContainer/SubViewport/World/SmokeCalloutRig
+@onready var opponent_rig: OpponentRig = $PSXViewportContainer/SubViewport/World/OpponentRig
+@onready var merchant_rig: TrenchCoatMerchantRig = $PSXViewportContainer/SubViewport/World/TrenchCoatMerchantRig
 @onready var jewelry_box: JewelryBoxRig = $PSXViewportContainer/SubViewport/World/JewelryBoxRig
 @onready var diegetic_odds: DiegeticOddsRig = $PSXViewportContainer/SubViewport/World/DiegeticOddsRig
 @onready var table_ante_holder: Node3D = $PSXViewportContainer/SubViewport/World/TableAnteFingers
@@ -89,6 +93,12 @@ const PROFILE_PATH := "user://chopping_block_profile.json"
 @onready var reequip_ring_button: Button = $HUD/BottomBar/BetweenActions/ReequipRingButton
 @onready var continue_button: Button = $HUD/BottomBar/BetweenActions/ContinueButton
 
+@onready var shop_panel: HBoxContainer = $HUD/BottomBar/ShopActions
+@onready var shop_item1_button: Button = $HUD/BottomBar/ShopActions/ShopItem1Button
+@onready var shop_item2_button: Button = $HUD/BottomBar/ShopActions/ShopItem2Button
+@onready var shop_item3_button: Button = $HUD/BottomBar/ShopActions/ShopItem3Button
+@onready var leave_shop_button: Button = $HUD/BottomBar/ShopActions/LeaveShopButton
+
 @onready var gameover_panel: HBoxContainer = $HUD/BottomBar/GameOverActions
 @onready var restart_button: Button = $HUD/BottomBar/GameOverActions/RestartButton
 
@@ -100,6 +110,10 @@ var _menu_boot_silent: bool = true
 var _round_num: int = 1
 var _rounds_cleared: int = 0
 var _total_fingers_won: int = 0
+var _bo3_in_cycle: int = 0
+var _opponent_variant_idx: int = 0
+var _shop_hovered_idx: int = -1
+var _shop_buying: bool = false
 
 var _wins_needed: int = 2
 var _ante_required: int = 1
@@ -170,6 +184,10 @@ func _ready() -> void:
 	chop_confirm_button.pressed.connect(_on_confirm_active_chop)
 	reattach_button.pressed.connect(_on_reattach_pressed)
 	continue_button.pressed.connect(_on_continue_pressed)
+	shop_item1_button.pressed.connect(func(): _on_buy_shop_item(0))
+	shop_item2_button.pressed.connect(func(): _on_buy_shop_item(1))
+	shop_item3_button.pressed.connect(func(): _on_buy_shop_item(2))
+	leave_shop_button.pressed.connect(_on_leave_shop_pressed)
 	restart_button.pressed.connect(func(): _start_new_run(false))
 
 	dialogue_box.setup(audio)
@@ -179,6 +197,8 @@ func _ready() -> void:
 	dev_menu.request_test_enemy_chop.connect(_dev_trigger_enemy_chop)
 	dev_menu.request_drop_jar_finger.connect(_dev_drop_jar_finger)
 	dev_menu.request_restore_fingers.connect(_dev_restore_all_fingers)
+	dev_menu.request_swap_opponent.connect(_dev_swap_opponent)
+	dev_menu.request_open_shop.connect(_dev_open_shop)
 
 	main_menu.setup(audio, subviewport_container, camera_rig)
 	main_menu.selection_changed.connect(_on_menu_selection_changed)
@@ -372,6 +392,30 @@ func _pick_finger_under_mouse(window_pos: Vector2, target_hand: HandController =
 	return best_idx
 
 
+func _pick_shop_item_under_mouse(window_pos: Vector2) -> int:
+	if merchant_rig == null or not merchant_rig.visible or not merchant_rig.is_coat_open():
+		return -1
+	var sv_info := _window_to_subviewport(window_pos)
+	if not sv_info["valid"]:
+		return -1
+	var sv_pos: Vector2 = sv_info["pos"]
+	var sv_size: Vector2 = sv_info["size"]
+	var best_idx := -1
+	var best_dist := sv_size.y * 0.14
+	for i in range(merchant_rig.get_item_count()):
+		if not merchant_rig.is_item_available(i):
+			continue
+		var wpos := merchant_rig.get_item_world_pos(i)
+		if camera_rig.is_position_behind(wpos):
+			continue
+		var screen_pt := camera_rig.unproject_position(wpos)
+		var d := sv_pos.distance_to(screen_pt)
+		if d < best_dist:
+			best_dist = d
+			best_idx = i
+	return best_idx
+
+
 func _is_mouse_over_jewelry_ring(window_pos: Vector2) -> bool:
 	if jewelry_box == null or not jewelry_box.visible or not jewelry_box.has_lucky_ring() or not jewelry_box.is_open():
 		return false
@@ -456,6 +500,25 @@ func _unhandled_input(event: InputEvent) -> void:
 					main_menu.activate_from_hand_click(clicked if clicked >= 0 else main_menu.get_selected_index())
 			return
 
+	# Trench Coat Merchant Shop: hover & click wares hanging directly inside the open trench coat!
+	if _phase == Phase.SHOP and not _shop_buying and not dev_menu.is_menu_open():
+		if event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			var hovered := _pick_shop_item_under_mouse(mm.position)
+			if hovered != _shop_hovered_idx:
+				_shop_hovered_idx = hovered
+				merchant_rig.set_hovered_item(hovered)
+				if hovered >= 0:
+					audio.play_finger_select_tick()
+			return
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				var clicked := _pick_shop_item_under_mouse(mb.position)
+				if clicked >= 0:
+					_on_buy_shop_item(clicked)
+					return
+
 	# Allow hovering and clicking the Golden Lucky Ring inside the open Jewelry Box!
 	if _can_equip_ring_now() and not dev_menu.is_menu_open():
 		if event is InputEventMouseMotion:
@@ -535,6 +598,15 @@ func _unhandled_input(event: InputEvent) -> void:
 				_on_equip_lucky_ring()
 			elif key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
 				_on_continue_pressed()
+		Phase.SHOP:
+			if key.keycode == KEY_1:
+				_on_buy_shop_item(0)
+			elif key.keycode == KEY_2:
+				_on_buy_shop_item(1)
+			elif key.keycode == KEY_3:
+				_on_buy_shop_item(2)
+			elif key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
+				_on_leave_shop_pressed()
 		Phase.GAME_OVER:
 			if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
 				_start_new_run(false)
@@ -546,7 +618,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _enter_main_menu(instant: bool = false) -> void:
 	if _has_active_run and _phase != Phase.MAIN_MENU and _phase != Phase.GAME_OVER:
-		_paused_phase = _phase if _phase != Phase.RESOLVING else Phase.ANTE
+		_paused_phase = _phase if (_phase != Phase.RESOLVING and _phase != Phase.SHOP) else Phase.ANTE
 		_save_run_state()
 
 	_phase = Phase.MAIN_MENU
@@ -557,6 +629,8 @@ func _enter_main_menu(instant: bool = false) -> void:
 		dialogue_box.hide_dialogue()
 	_clear_tutorial_focus(false)
 	_hide_callout()
+	if smoke_callout != null:
+		smoke_callout.clear_all()
 	hud_layer.visible = false
 	if dev_menu != null:
 		if dev_menu.is_menu_open():
@@ -571,8 +645,12 @@ func _enter_main_menu(instant: bool = false) -> void:
 	cleaver_rig.snap_to_rest()
 	finger_jar.visible = false
 	pot_tray.visible = false
-	if score_board != null:
-		score_board.visible = false
+	if flap_board != null:
+		flap_board.visible = false
+	if opponent_rig != null:
+		opponent_rig.visible = false
+	if merchant_rig != null:
+		merchant_rig.visible = false
 	jewelry_box.visible = false
 	diegetic_odds.set_active(false, false)
 	table_ante_holder.visible = false
@@ -625,8 +703,12 @@ func _leave_main_menu_to_table() -> void:
 	cleaver_rig.snap_to_rest()
 	finger_jar.visible = true
 	pot_tray.visible = true
-	if score_board != null:
-		score_board.visible = true
+	if flap_board != null:
+		flap_board.visible = true
+	if opponent_rig != null:
+		opponent_rig.snap_seated(_opponent_variant_idx)
+	if merchant_rig != null:
+		merchant_rig.visible = false
 	jewelry_box.visible = true
 	diegetic_odds.set_probabilities(_enemy_probs)
 	diegetic_odds.set_active(_lucky_ring_equipped, false)
@@ -902,8 +984,11 @@ func _save_run_state() -> void:
 		"round_num": _round_num,
 		"rounds_cleared": _rounds_cleared,
 		"total_fingers_won": _total_fingers_won,
+		"bo3_in_cycle": _bo3_in_cycle,
+		"opponent_variant_idx": _opponent_variant_idx,
 		"jar_count": _jar_count,
 		"lucky_ring_equipped": _lucky_ring_equipped,
+		"shop_items": jewelry_box.get_stored_item_ids(),
 		"enemy_probs": _enemy_probs,
 		"enemy_probs_round": _enemy_probs_round,
 		"player_left_severed": player_left_hand.get_severed_fingers(),
@@ -929,6 +1014,8 @@ func _load_run_state() -> bool:
 	_round_num = maxi(int(data.get("round_num", 1)), 1)
 	_rounds_cleared = int(data.get("rounds_cleared", 0))
 	_total_fingers_won = int(data.get("total_fingers_won", 0))
+	_bo3_in_cycle = clampi(int(data.get("bo3_in_cycle", 0)), 0, 3)
+	_opponent_variant_idx = maxi(int(data.get("opponent_variant_idx", 0)), 0)
 	_jar_count = maxi(int(data.get("jar_count", 0)), 0)
 
 	_clear_table_ante_meshes()
@@ -944,8 +1031,22 @@ func _load_run_state() -> bool:
 
 	_lucky_ring_equipped = bool(data.get("lucky_ring_equipped", false)) and player_left_hand.is_finger_attached("Thumb")
 	player_left_hand.equip_lucky_ring(_lucky_ring_equipped)
+	jewelry_box.clear_shop_items()
 	jewelry_box.set_ring_in_box(not _lucky_ring_equipped)
 	jewelry_box.snap_lid(false)
+	var saved_items: Variant = data.get("shop_items", [])
+	if saved_items is Array:
+		for item_id_var in (saved_items as Array):
+			var sid := String(item_id_var)
+			for cat in TrenchCoatMerchantRig.SHOP_CATALOG:
+				if String(cat["id"]) == sid:
+					jewelry_box.add_shop_item_instant(sid, int(cat["shape"]), cat["color"])
+					break
+
+	if opponent_rig != null:
+		opponent_rig.snap_seated(_opponent_variant_idx)
+	if merchant_rig != null:
+		merchant_rig.visible = false
 
 	var saved_probs: Variant = data.get("enemy_probs", [])
 	if saved_probs is Array and (saved_probs as Array).size() == 3:
@@ -1005,6 +1106,10 @@ func _start_new_run(with_intro: bool = false) -> void:
 	_round_num = 1
 	_rounds_cleared = 0
 	_total_fingers_won = 0
+	_bo3_in_cycle = 0
+	_opponent_variant_idx = 0
+	_shop_hovered_idx = -1
+	_shop_buying = false
 	_jar_count = 0
 	_anted_this_round = 0
 	_round_cleared_flag = false
@@ -1015,6 +1120,8 @@ func _start_new_run(with_intro: bool = false) -> void:
 		dialogue_box.hide_dialogue()
 	_clear_tutorial_focus(false)
 	_hide_callout()
+	if smoke_callout != null:
+		smoke_callout.clear_all()
 
 	_clear_table_ante_meshes()
 	if _blood_splatter_holder != null:
@@ -1027,8 +1134,15 @@ func _start_new_run(with_intro: bool = false) -> void:
 	player_left_hand.restore_all_fingers()
 	player_left_hand.equip_lucky_ring(false)
 	player_right_hand.restore_all_fingers()
+	enemy_left_hand.visible = true
+	enemy_right_hand.visible = true
 	enemy_left_hand.restore_all_fingers()
 	enemy_right_hand.restore_all_fingers()
+
+	if opponent_rig != null:
+		opponent_rig.snap_seated(_opponent_variant_idx)
+	if merchant_rig != null:
+		merchant_rig.visible = false
 
 	jewelry_box.reset_with_lucky_ring(false)
 	diegetic_odds.set_active(false, false)
@@ -1045,8 +1159,8 @@ func _enter_ring_pick() -> void:
 	_round_quota = _get_quota_for_round(1)
 	_player_score = 0
 	_enemy_score = 0
-	if score_board != null:
-		score_board.set_score(0, 0, _wins_needed, true)
+	if flap_board != null:
+		flap_board.set_score(0, 0, true)
 
 	if _intro_tutorial_active:
 		# Beat 1: Tilt softly toward the open Jewelry Box + warm gold backlight glow behind it
@@ -1243,15 +1357,15 @@ func _reset_all_hands_home() -> void:
 
 func _setup_round(round_number: int) -> void:
 	_round_num = round_number
-	_wins_needed = 2 if _round_num <= 2 else 3
-	_ante_required = mini(_round_num, 5)
+	_wins_needed = 2
+	_ante_required = mini(1 + ((_round_num - 1) / 3), 3)
 	_round_quota = _get_quota_for_round(_round_num)
 	_player_score = 0
 	_enemy_score = 0
 	_anted_this_round = 0
 	_round_cleared_flag = false
-	if score_board != null:
-		score_board.set_score(0, 0, _wins_needed, true)
+	if flap_board != null:
+		flap_board.set_score(0, 0, true)
 
 	# Roll a fresh Dealer strategy whenever entering a new round!
 	if _enemy_probs_round != _round_num:
@@ -1262,6 +1376,8 @@ func _setup_round(round_number: int) -> void:
 
 	_clear_table_ante_meshes()
 	cleaver_rig.return_to_rest()
+	enemy_left_hand.visible = true
+	enemy_right_hand.visible = true
 	# Fresh enemy hand each round if they're missing digits
 	if enemy_left_hand.get_attached_count() < 5:
 		enemy_left_hand.restore_all_fingers()
@@ -1748,29 +1864,32 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 
 	if outcome == 1:
 		_player_score += 1
-		if score_board != null:
-			score_board.set_score(_player_score, _enemy_score, _wins_needed, false)
-		audio.play_peg_click()
+		if flap_board != null:
+			flap_board.set_score(_player_score, _enemy_score, false)
+		audio.play_flap_flip()
 		player_right_hand.play_win_punch()
 		enemy_right_hand.play_hit_recoil()
 		camera_rig.add_trauma(0.45)
-		_show_callout("CLASH WON", detail_str, Color(0.95, 0.84, 0.48), 0.95)
+		if smoke_callout != null:
+			smoke_callout.show_outcome("WIN", Color(0.96, 0.88, 0.62, 1.0))
 
 	elif outcome == -1:
 		_enemy_score += 1
-		if score_board != null:
-			score_board.set_score(_player_score, _enemy_score, _wins_needed, false)
-		audio.play_peg_click()
+		if flap_board != null:
+			flap_board.set_score(_player_score, _enemy_score, false)
+		audio.play_flap_flip()
 		player_right_hand.play_hit_recoil()
 		enemy_right_hand.play_win_punch()
 		camera_rig.add_trauma(0.68)
-		_show_callout("CLASH LOST", detail_str, Color(0.92, 0.30, 0.26), 0.95)
+		if smoke_callout != null:
+			smoke_callout.show_outcome("LOSE", Color(0.92, 0.40, 0.34, 1.0))
 
 	else:
 		player_right_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
 		enemy_right_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
 		camera_rig.add_trauma(0.32)
-		_show_callout("TIE — BLOOD ESCALATION", detail_str + "  •  CHOP INTO THE POT", Color(0.96, 0.76, 0.38), 1.0)
+		if smoke_callout != null:
+			smoke_callout.show_outcome("TIE", Color(0.86, 0.84, 0.80, 1.0))
 
 	_update_ui()
 	await get_tree().create_timer(0.85).timeout
@@ -2006,7 +2125,8 @@ func _resolve_match_win() -> void:
 	camera_rig.set_focus_look(Vector3(-3.5, 9.2, 0.0), -2.2)
 
 	var pot_count := pot_tray.get_finger_count()
-	_show_callout("MATCH WON!", "DUMPING POT (+%d) INTO YOUR JAR" % pot_count, Color(1.0, 0.86, 0.42), 1.65)
+	if smoke_callout != null:
+		smoke_callout.show_outcome("MATCH WON", Color(0.96, 0.86, 0.50, 1.0))
 
 	# Physically grab the Pot Tray with your Right Hand, lift it over the Jar, and pour every finger in!
 	await pot_tray.play_dump_into_jar(finger_jar, player_right_hand, func():
@@ -2016,15 +2136,10 @@ func _resolve_match_win() -> void:
 		camera_rig.add_trauma(0.16)
 		_update_ui()
 	)
+	_round_cleared_flag = true
+	_rounds_cleared += 1
+	_bo3_in_cycle = mini(_bo3_in_cycle + 1, 3)
 	_update_ui()
-
-	if _jar_count >= _round_quota:
-		_round_cleared_flag = true
-		_rounds_cleared += 1
-		_show_callout("QUOTA CLEARED", "REATTACH LEFT HAND OR ADVANCE", Color(0.95, 0.84, 0.48), 1.6)
-	else:
-		_round_cleared_flag = false
-		_show_callout("NEED %d IN JAR" % _round_quota, "PLAY AGAIN TO CLEAR QUOTA", Color(1.0, 0.82, 0.42), 1.6)
 
 	_enter_between_rounds()
 
@@ -2032,7 +2147,8 @@ func _resolve_match_win() -> void:
 func _resolve_match_loss() -> void:
 	_round_cleared_flag = false
 	camera_rig.set_focus_look(Vector3(-2.5, 4.5, 0.0), -1.5)
-	_show_callout("MATCH LOST", "THE DEALER TAKES THE POT", Color(1.0, 0.30, 0.34), 1.75)
+	if smoke_callout != null:
+		smoke_callout.show_outcome("MATCH LOST", Color(0.94, 0.34, 0.30, 1.0))
 
 	# Enemy pulls the loaded Pot Tray back to their side, dumps all fingers into the dark, and shoves it back!
 	# ~1s after dumping, play one jar drop sound per finger echoing from the Dealer's side!
@@ -2045,6 +2161,7 @@ func _resolve_match_loss() -> void:
 			_play_delayed_jar_clink(0.95 + float(i) * 0.22)
 		_update_ui()
 	)
+	_bo3_in_cycle = mini(_bo3_in_cycle + 1, 3)
 	_update_ui()
 
 	if player_left_hand.get_attached_count() + _jar_count <= 0:
@@ -2177,10 +2294,196 @@ func _play_delayed_jar_clink(delay_sec: float) -> void:
 func _on_continue_pressed() -> void:
 	if _phase != Phase.BETWEEN_ROUNDS:
 		return
-	if _round_cleared_flag:
-		_setup_round(_round_num + 1)
+	if _bo3_in_cycle >= 3:
+		await _enter_trench_coat_shop()
 	else:
-		_setup_round(_round_num)
+		await _transition_to_next_opponent()
+
+
+# ---------------------------------------------------------------------------
+# Opponent Walk-Out / Walk-In Choreography & 3-BO3 Trench Coat Merchant Shop
+# ---------------------------------------------------------------------------
+
+func _retract_enemy_hands() -> void:
+	enemy_left_hand.move_to_world_transform(Vector3(0.18, -0.02, -0.54), Vector3(0.0, PI, 0.0))
+	enemy_right_hand.move_to_world_transform(Vector3(-0.18, -0.02, -0.54), Vector3(0.0, PI, 0.0))
+	await get_tree().create_timer(0.28).timeout
+	enemy_left_hand.visible = false
+	enemy_right_hand.visible = false
+
+
+func _present_enemy_hands() -> void:
+	enemy_left_hand.restore_all_fingers()
+	enemy_right_hand.restore_all_fingers()
+	enemy_left_hand.snap_to_world_transform(Vector3(0.18, -0.02, -0.54), Vector3(0.0, PI, 0.0))
+	enemy_right_hand.snap_to_world_transform(Vector3(-0.18, -0.02, -0.54), Vector3(0.0, PI, 0.0))
+	enemy_left_hand.visible = true
+	enemy_right_hand.visible = true
+	enemy_left_hand.return_to_home()
+	enemy_right_hand.return_to_home()
+	enemy_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	enemy_right_hand.set_pose(HandController.Pose.IDLE)
+	await get_tree().create_timer(0.30).timeout
+
+
+func _transition_to_next_opponent() -> void:
+	_phase = Phase.RESOLVING
+	_update_ui()
+	_hide_callout()
+	jewelry_box.close_lid(0.24)
+	diegetic_odds.set_active(false, false)
+	player_left_hand.return_to_home()
+	player_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	player_right_hand.return_to_home()
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+	camera_rig.set_focus_look(Vector3(4.5, 0.0, 0.0), -1.5)
+
+	# 1. Current opponent pulls hands off table, stands up, and walks away into the dark
+	await _retract_enemy_hands()
+	if opponent_rig != null:
+		await opponent_rig.play_stand_and_walk_away(audio, 1.0)
+
+	# Flip scoreboard back to 0 - 0 while the chair sits empty
+	if flap_board != null:
+		flap_board.set_score(0, 0, false)
+		audio.play_flap_flip()
+	await get_tree().create_timer(0.26).timeout
+
+	# 2. A new stranger walks in from the dark, sits down, and lays fresh hands on the desk
+	_opponent_variant_idx += 1
+	if opponent_rig != null:
+		await opponent_rig.play_walk_in_and_sit(_opponent_variant_idx, audio, -1.0)
+	await _present_enemy_hands()
+
+	camera_rig.reset_focus()
+	_setup_round(_round_num + 1)
+
+
+func _enter_trench_coat_shop() -> void:
+	_phase = Phase.RESOLVING
+	_shop_hovered_idx = -1
+	_shop_buying = false
+	_update_ui()
+	_hide_callout()
+	jewelry_box.close_lid(0.24)
+	diegetic_odds.set_active(false, false)
+	player_left_hand.return_to_home()
+	player_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	player_right_hand.return_to_home()
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+
+	# 1. Opponent #3 stands up and walks away
+	camera_rig.set_focus_look(Vector3(2.5, 0.0, 0.0), -1.5)
+	await _retract_enemy_hands()
+	if opponent_rig != null:
+		await opponent_rig.play_stand_and_walk_away(audio, 1.0)
+	await get_tree().create_timer(0.32).timeout
+
+	# 2. Trench Coat Merchant walks center frame holding closed coat from outside -> swings coat wide open!
+	if merchant_rig != null:
+		await merchant_rig.play_enter_and_open(audio)
+
+	_phase = Phase.SHOP
+	_update_ui()
+
+
+func _fly_finger_into_merchant_pocket(from_world: Vector3, pocket_pos: Vector3, pocket_side: int) -> void:
+	var fnode := SEVERED_FINGER_MODEL.instantiate() as Node3D
+	world_root.add_child(fnode)
+	PSXMaterialHelper.apply_psx_materials(fnode, "hand", Color.WHITE, 0.0)
+	fnode.scale = Vector3.ONE * 1.10
+	fnode.global_position = from_world
+
+	var apex := from_world.lerp(pocket_pos, 0.5) + Vector3(0.0, 0.22, 0.0)
+	var tw := create_tween()
+	tw.tween_property(fnode, "global_position", apex, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(fnode, "rotation", Vector3(2.8, 4.2, -1.6), 0.44)
+	tw.tween_property(fnode, "global_position", pocket_pos, 0.22).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	await tw.finished
+
+	if is_instance_valid(fnode):
+		fnode.queue_free()
+	if merchant_rig != null:
+		merchant_rig.pulse_pocket(pocket_side)
+	audio.play_coat_rustle()
+
+
+func _on_buy_shop_item(idx: int) -> void:
+	if _phase != Phase.SHOP or _shop_buying or merchant_rig == null:
+		return
+	if not merchant_rig.is_item_available(idx):
+		return
+
+	var info: Dictionary = merchant_rig.get_item_info(idx)
+	var cost: int = int(info.get("cost", 1))
+	if _jar_count < cost:
+		if smoke_callout != null:
+			smoke_callout.show_outcome("NEED %d IN JAR" % cost, Color(0.92, 0.42, 0.34, 1.0))
+		audio.play_finger_select_tick()
+		return
+
+	_shop_buying = true
+	_shop_hovered_idx = -1
+	merchant_rig.set_hovered_item(-1)
+	_update_ui()
+
+	# 1. Pay finger currency: pop severed fingers from Jar and toss them into the merchant's trench coat pocket!
+	var jar_mouth := finger_jar.drop_point.global_position
+	for _c in range(cost):
+		_jar_count -= 1
+		finger_jar.pop_one_finger()
+		audio.play_jar_drop()
+		_update_ui()
+		var pinfo := merchant_rig.get_next_pocket_world_pos()
+		await _fly_finger_into_merchant_pocket(jar_mouth, pinfo["pos"], int(pinfo["side"]))
+		await get_tree().create_timer(0.06).timeout
+
+	# 2. Purchased item leaves the open trench coat and arcs straight into your open Jewelry Box!
+	var item_from := merchant_rig.get_item_world_pos(idx)
+	merchant_rig.mark_item_sold(idx)
+	audio.play_peg_click()
+	await jewelry_box.add_shop_item_from_world(
+		String(info.get("id", "trinket")),
+		int(info.get("shape", 0)),
+		info.get("color", Color(0.95, 0.84, 0.44)),
+		item_from
+	)
+	if smoke_callout != null:
+		smoke_callout.show_outcome("STORED IN BOX", Color(0.96, 0.86, 0.50, 1.0))
+
+	_shop_buying = false
+	_save_run_state()
+	_update_ui()
+
+
+func _on_leave_shop_pressed() -> void:
+	if _phase != Phase.SHOP or _shop_buying:
+		return
+	_phase = Phase.RESOLVING
+	_shop_hovered_idx = -1
+	_update_ui()
+	_hide_callout()
+	jewelry_box.close_lid(0.28)
+
+	# 1. Trench Coat Merchant closes coat & walks off into the darkness
+	if merchant_rig != null:
+		await merchant_rig.play_close_and_exit(audio)
+
+	# 2. Reset 3-BO3 cycle, flip scoreboard to 0 - 0, and walk in a new opponent!
+	_bo3_in_cycle = 0
+	if flap_board != null:
+		flap_board.set_score(0, 0, false)
+		audio.play_flap_flip()
+	await get_tree().create_timer(0.22).timeout
+
+	_opponent_variant_idx += 1
+	camera_rig.set_focus_look(Vector3(3.5, 0.0, 0.0), -1.0)
+	if opponent_rig != null:
+		await opponent_rig.play_walk_in_and_sit(_opponent_variant_idx, audio, -1.0)
+	await _present_enemy_hands()
+
+	camera_rig.reset_focus()
+	_setup_round(_round_num + 1)
 
 
 func _enter_game_over() -> void:
@@ -2193,7 +2496,7 @@ func _enter_game_over() -> void:
 	camera_rig.set_focus_look(Vector3(-7.0, 0.0, 0.0), 4.0)
 	_trigger_screen_flash(Color(0.85, 0.08, 0.10), 0.85)
 	_update_ui()
-	_show_callout("CHOPPED.", "ROUNDS CLEARED: %d   •   FINGERS WON: %d" % [_rounds_cleared, _total_fingers_won], Color(0.92, 0.28, 0.26), 0.0)
+	_show_callout("CHOPPED.", "MATCHES WON: %d   •   FINGERS WON: %d" % [_rounds_cleared, _total_fingers_won], Color(0.92, 0.28, 0.26), 0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -2206,23 +2509,27 @@ func _format_finger_label(fname: String) -> String:
 
 
 func _update_ui() -> void:
-	var bo_num := _wins_needed * 2 - 1
-	round_label.text = "ROUND %d  •  BO%d" % [_round_num, bo_num]
-	score_label.text = "YOU %d  —  %d FOE" % [_player_score, _enemy_score]
+	if _phase == Phase.SHOP:
+		round_label.text = "MERCHANT  •  SPEND FINGERS"
+	else:
+		var match_slot := mini(_bo3_in_cycle + (0 if _phase == Phase.BETWEEN_ROUNDS else 1), 3)
+		round_label.text = "BO3  %d / 3  •  MATCH %d" % [maxi(match_slot, 1), _round_num]
+	# Score is physically tracked on the HOME / AWAY Flap Panel behind the enemy
+	score_label.text = ""
 
-	var quota_met := _jar_count >= _round_quota
 	var pot_now := pot_tray.get_finger_count() if pot_tray != null else 0
 	if pot_now > 0:
-		jar_label.text = "POT %d  •  JAR %d/%d  •  HAND %d/5" % [pot_now, _jar_count, _round_quota, player_left_hand.get_attached_count()]
+		jar_label.text = "POT %d  •  JAR %d  •  HAND %d/5" % [pot_now, _jar_count, player_left_hand.get_attached_count()]
 	else:
-		jar_label.text = "JAR %d / %d  •  HAND %d/5" % [_jar_count, _round_quota, player_left_hand.get_attached_count()]
-	jar_label.modulate = Color(0.95, 0.84, 0.48) if quota_met else Color(0.88, 0.80, 0.66)
+		jar_label.text = "JAR %d  •  HAND %d/5" % [_jar_count, player_left_hand.get_attached_count()]
+	jar_label.modulate = Color(0.92, 0.84, 0.66)
 
 	ring_pick_panel.visible = (_phase == Phase.RING_PICK)
 	ante_panel.visible = (_phase == Phase.ANTE)
 	rps_panel.visible = (_phase == Phase.CHOOSE)
 	chop_panel.visible = (_phase == Phase.PLAYER_CHOP_SELECT or _phase == Phase.TIE_CHOP_ENEMY_SELECT)
 	between_panel.visible = (_phase == Phase.BETWEEN_ROUNDS)
+	shop_panel.visible = (_phase == Phase.SHOP)
 	gameover_panel.visible = (_phase == Phase.GAME_OVER)
 
 	if _phase == Phase.ANTE:
@@ -2253,11 +2560,25 @@ func _update_ui() -> void:
 			reattach_button.text = "[R] REATTACH L-HAND (%d/5)" % player_left_hand.get_attached_count()
 		reequip_ring_button.visible = _can_equip_ring_now()
 
-		if _round_cleared_flag:
-			var next_ante := mini(_round_num + 1, 5)
-			continue_button.text = "[SPACE] ROUND %d (ANTE %d)" % [_round_num + 1, next_ante]
+		if _bo3_in_cycle >= 3:
+			continue_button.text = "[SPACE] VISIT MERCHANT (SHOP)"
 		else:
-			continue_button.text = "[SPACE] PLAY ROUND %d AGAIN" % _round_num
+			continue_button.text = "[SPACE] NEXT OPPONENT (%d/3)" % (_bo3_in_cycle + 1)
+
+	elif _phase == Phase.SHOP and merchant_rig != null:
+		var shop_btns: Array[Button] = [shop_item1_button, shop_item2_button, shop_item3_button]
+		for i in range(shop_btns.size()):
+			var info: Dictionary = merchant_rig.get_item_info(i)
+			var avail := merchant_rig.is_item_available(i)
+			var cost: int = int(info.get("cost", 1))
+			var iname: String = String(info.get("name", "ITEM"))
+			if not avail:
+				shop_btns[i].text = "[%d] SOLD" % (i + 1)
+				shop_btns[i].disabled = true
+			else:
+				shop_btns[i].text = "[%d] %s (%d)" % [i + 1, iname, cost]
+				shop_btns[i].disabled = (_shop_buying or _jar_count < cost)
+		leave_shop_button.disabled = _shop_buying
 
 
 func _hide_callout() -> void:
@@ -2340,3 +2661,32 @@ func _dev_restore_all_fingers() -> void:
 	player_left_hand.restore_all_fingers()
 	enemy_left_hand.restore_all_fingers()
 	_update_ui()
+
+
+func _dev_swap_opponent() -> void:
+	if _phase == Phase.RESOLVING or _phase == Phase.MAIN_MENU or _phase == Phase.SHOP:
+		return
+	_intro_tutorial_active = false
+	if dialogue_box != null:
+		dialogue_box.hide_dialogue()
+	_clear_tutorial_focus(false)
+	if dev_menu.is_menu_open():
+		dev_menu.toggle_menu()
+	await _transition_to_next_opponent()
+
+
+func _dev_open_shop() -> void:
+	if _phase == Phase.RESOLVING or _phase == Phase.MAIN_MENU or _phase == Phase.SHOP:
+		return
+	_intro_tutorial_active = false
+	if dialogue_box != null:
+		dialogue_box.hide_dialogue()
+	_clear_tutorial_focus(false)
+	if dev_menu.is_menu_open():
+		dev_menu.toggle_menu()
+	# Ensure at least 3 Jar fingers when testing via Dev Menu so purchases can be tested immediately
+	while _jar_count < 3:
+		_jar_count += 1
+		finger_jar.drop_finger(0.0)
+	_bo3_in_cycle = 3
+	await _enter_trench_coat_shop()

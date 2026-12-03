@@ -1,4 +1,4 @@
-[gd_scene load_steps=30 format=3]
+[gd_scene load_steps=33 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Shader" path="res://shaders/psx_postprocess.gdshader" id="2_post"]
@@ -19,7 +19,10 @@
 [ext_resource type="PackedScene" path="res://scenes/diegetic_odds_rig.tscn" id="17_diegetic_odds"]
 [ext_resource type="Script" path="res://scripts/dialogue_box.gd" id="18_dialogue"]
 [ext_resource type="FontFile" path="res://assets/fonts/buckshot_mono.ttf" id="19_mono_font"]
-[ext_resource type="PackedScene" path="res://scenes/score_board_rig.tscn" id="20_score_board"]
+[ext_resource type="PackedScene" path="res://scenes/flap_scoreboard_rig.tscn" id="20_flap_board"]
+[ext_resource type="PackedScene" path="res://scenes/smoke_callout_rig.tscn" id="21_smoke_callout"]
+[ext_resource type="PackedScene" path="res://scenes/opponent_rig.tscn" id="22_opponent_rig"]
+[ext_resource type="PackedScene" path="res://scenes/trench_coat_merchant_rig.tscn" id="23_merchant_rig"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
 shader = ExtResource("2_post")
@@ -231,8 +234,17 @@ transform = Transform3D(1.08, 0, 0, 0, 1.08, 0, 0, 0, 1.08, -0.495, 0.005, 0.115
 [node name="PotTrayRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("15_pot_tray")]
 transform = Transform3D(0.9962, 0, 0.0872, 0, 1, 0, -0.0872, 0, 0.9962, -0.252, 0.005, 0.045)
 
-[node name="ScoreBoardRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("20_score_board")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.008, 0.005, -0.165)
+[node name="FlapScoreboardRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("20_flap_board")]
+transform = Transform3D(0.9272, 0, -0.3746, 0, 1, 0, 0.3746, 0, 0.9272, 0.58, 0.22, -0.8)
+
+[node name="SmokeCalloutRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("21_smoke_callout")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 0.145, 0)
+
+[node name="OpponentRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("22_opponent_rig")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.6)
+
+[node name="TrenchCoatMerchantRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("23_merchant_rig")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.03, 0, -0.5)
 
 [node name="JewelryBoxRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("16_jewelry_box")]
 transform = Transform3D(0.8829, 0, -0.4695, 0, 1, 0, 0.4695, 0, 0.8829, 0.45, 0.005, 0.14)
@@ -429,6 +441,28 @@ text = "[E] EQUIP LUCKY RING"
 [node name="ContinueButton" type="Button" parent="HUD/BottomBar/BetweenActions"]
 layout_mode = 2
 text = "[SPACE] ROUND 2 (ANTE 2)"
+
+[node name="ShopActions" type="HBoxContainer" parent="HUD/BottomBar"]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 12
+alignment = 1
+
+[node name="ShopItem1Button" type="Button" parent="HUD/BottomBar/ShopActions"]
+layout_mode = 2
+text = "[1] OBSIDIAN CHARM (1)"
+
+[node name="ShopItem2Button" type="Button" parent="HUD/BottomBar/ShopActions"]
+layout_mode = 2
+text = "[2] BONE SIGNET (2)"
+
+[node name="ShopItem3Button" type="Button" parent="HUD/BottomBar/ShopActions"]
+layout_mode = 2
+text = "[3] GILDED EYE (3)"
+
+[node name="LeaveShopButton" type="Button" parent="HUD/BottomBar/ShopActions"]
+layout_mode = 2
+text = "[SPACE] LEAVE SHOP"
 
 [node name="GameOverActions" type="HBoxContainer" parent="HUD/BottomBar"]
 visible = false

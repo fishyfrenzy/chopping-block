@@ -16,8 +16,17 @@ var _is_open: bool = false
 var _is_hovered: bool = false
 var _time: float = 0.0
 var _lid_tween: Tween
+var _stored_item_nodes: Array[Node3D] = []
+var _stored_item_ids: Array[String] = []
 
 const RING_SLOT_LOCAL := Vector3(0.0, 0.044, -0.014)
+const SHOP_SLOT_OFFSETS: Array[Vector3] = [
+	Vector3(-0.042, 0.042, 0.008),
+	Vector3(0.042, 0.042, 0.008),
+	Vector3(-0.042, 0.042, -0.024),
+	Vector3(0.042, 0.042, -0.024),
+	Vector3(0.0, 0.042, 0.024),
+]
 
 
 func _ready() -> void:
@@ -144,9 +153,56 @@ func get_ring_world_pos() -> Vector3:
 
 
 func reset_with_lucky_ring(open_now: bool = false) -> void:
+	clear_shop_items()
 	set_ring_in_box(true)
 	_is_hovered = false
 	snap_lid(open_now)
+
+
+func clear_shop_items() -> void:
+	for n in _stored_item_nodes:
+		if is_instance_valid(n):
+			n.queue_free()
+	_stored_item_nodes.clear()
+	_stored_item_ids.clear()
+
+
+func get_stored_item_ids() -> Array[String]:
+	return _stored_item_ids.duplicate()
+
+
+func add_shop_item_instant(item_id: String, shape_idx: int, col: Color) -> void:
+	var slot_idx := _stored_item_nodes.size() % SHOP_SLOT_OFFSETS.size()
+	var item := TrenchCoatMerchantRig.create_trinket_visual(shape_idx, col)
+	item.scale = Vector3.ONE * 0.62
+	item.position = SHOP_SLOT_OFFSETS[slot_idx] + Vector3(0.0, float(_stored_item_nodes.size() / SHOP_SLOT_OFFSETS.size()) * 0.012, 0.0)
+	add_child(item)
+	_stored_item_nodes.append(item)
+	_stored_item_ids.append(item_id)
+
+
+func add_shop_item_from_world(item_id: String, shape_idx: int, col: Color, from_world: Vector3) -> void:
+	open_lid(0.24)
+	var slot_idx := _stored_item_nodes.size() % SHOP_SLOT_OFFSETS.size()
+	var local_target := SHOP_SLOT_OFFSETS[slot_idx] + Vector3(0.0, float(_stored_item_nodes.size() / SHOP_SLOT_OFFSETS.size()) * 0.012, 0.0)
+	var target_w := to_global(local_target)
+
+	var fly := TrenchCoatMerchantRig.create_trinket_visual(shape_idx, col)
+	get_parent().add_child(fly)
+	fly.global_position = from_world
+	fly.scale = Vector3.ONE * 0.95
+
+	var apex := from_world.lerp(target_w, 0.5) + Vector3(0.0, 0.24, 0.0)
+	var tw := create_tween()
+	tw.tween_property(fly, "global_position", apex, 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tw.parallel().tween_property(fly, "rotation", Vector3(2.4, 5.2, 1.4), 0.52)
+	tw.parallel().tween_property(fly, "scale", Vector3.ONE * 0.62, 0.52)
+	tw.tween_property(fly, "global_position", target_w, 0.26).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	await tw.finished
+
+	if is_instance_valid(fly):
+		fly.queue_free()
+	add_shop_item_instant(item_id, shape_idx, col)
 
 
 func return_ring_from_world(from_world: Vector3) -> void:

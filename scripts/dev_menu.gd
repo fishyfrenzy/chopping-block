@@ -5,6 +5,8 @@ signal request_test_player_chop
 signal request_test_enemy_chop
 signal request_drop_jar_finger
 signal request_restore_fingers
+signal request_swap_opponent
+signal request_open_shop
 
 var _subviewport_container: SubViewportContainer
 var _world_root: Node3D
@@ -274,6 +276,8 @@ func _build_ui() -> void:
 	_add_small_btn(test_grid, "Test Enemy Chop", func(): request_test_enemy_chop.emit())
 	_add_small_btn(test_grid, "Drop Jar Finger", func(): request_drop_jar_finger.emit())
 	_add_small_btn(test_grid, "Restore Fingers", func(): request_restore_fingers.emit())
+	_add_small_btn(test_grid, "Swap Opponent", func(): request_swap_opponent.emit())
+	_add_small_btn(test_grid, "Open Coat Shop", func(): request_open_shop.emit())
 	vbox.add_child(test_grid)
 
 	# --- 6. FEEDBACK LOOP EXPORT ---
