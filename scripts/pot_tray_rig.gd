@@ -58,38 +58,57 @@ func _build_tray_visuals() -> void:
 	tray_body.name = "TrayBody"
 	add_child(tray_body)
 
+	var pot_atlas := PSXMaterialHelper.try_load_user_texture("pot_tray")
 	var desk_tex: Texture2D = null
-	if ResourceLoader.exists(DESK_TEX_PATH):
+	if pot_atlas == null and ResourceLoader.exists(DESK_TEX_PATH):
 		desk_tex = load(DESK_TEX_PATH) as Texture2D
 
-	var wood_mat := StandardMaterial3D.new()
-	wood_mat.albedo_color = Color(0.56, 0.40, 0.30, 1.0)
-	if desk_tex != null:
-		wood_mat.albedo_texture = desk_tex
-		wood_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	wood_mat.roughness = 0.86
-	wood_mat.metallic = 0.04
+	var wood_mat: Material
+	var trim_mat: Material
+	var felt_mat: Material
+	var stain_mat: Material
+	var brass_mat: Material
 
-	var trim_mat := StandardMaterial3D.new()
-	trim_mat.albedo_color = Color(0.68, 0.50, 0.37, 1.0)
-	if desk_tex != null:
-		trim_mat.albedo_texture = desk_tex
-		trim_mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
-	trim_mat.roughness = 0.80
+	if pot_atlas != null:
+		wood_mat = _make_pot_atlas_mat(pot_atlas, Vector4(0.60, 0.03, 0.97, 0.62), Color.WHITE, 0.86, 0.04)
+		trim_mat = _make_pot_atlas_mat(pot_atlas, Vector4(0.60, 0.03, 0.97, 0.62), Color(1.08, 1.04, 0.98, 1.0), 0.80, 0.04)
+		felt_mat = _make_pot_atlas_mat(pot_atlas, Vector4(0.03, 0.03, 0.56, 0.62), Color.WHITE, 0.96, 0.0)
+		stain_mat = _make_pot_atlas_mat(pot_atlas, Vector4(0.03, 0.03, 0.56, 0.62), Color(0.75, 0.72, 0.72, 1.0), 0.92, 0.0)
+		brass_mat = _make_pot_atlas_mat(pot_atlas, Vector4(0.03, 0.66, 0.97, 0.97), Color.WHITE, 0.44, 0.62)
+	else:
+		var w_std := StandardMaterial3D.new()
+		w_std.albedo_color = Color(0.56, 0.40, 0.30, 1.0)
+		if desk_tex != null:
+			w_std.albedo_texture = desk_tex
+			w_std.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		w_std.roughness = 0.86
+		w_std.metallic = 0.04
+		wood_mat = w_std
 
-	var felt_mat := StandardMaterial3D.new()
-	felt_mat.albedo_color = Color(0.27, 0.052, 0.058, 1.0)
-	felt_mat.roughness = 0.96
-	felt_mat.metallic = 0.0
+		var t_std := StandardMaterial3D.new()
+		t_std.albedo_color = Color(0.68, 0.50, 0.37, 1.0)
+		if desk_tex != null:
+			t_std.albedo_texture = desk_tex
+			t_std.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		t_std.roughness = 0.80
+		trim_mat = t_std
 
-	var stain_mat := StandardMaterial3D.new()
-	stain_mat.albedo_color = Color(0.16, 0.028, 0.032, 1.0)
-	stain_mat.roughness = 0.92
+		var f_std := StandardMaterial3D.new()
+		f_std.albedo_color = Color(0.27, 0.052, 0.058, 1.0)
+		f_std.roughness = 0.96
+		f_std.metallic = 0.0
+		felt_mat = f_std
 
-	var brass_mat := StandardMaterial3D.new()
-	brass_mat.albedo_color = Color(0.66, 0.53, 0.28, 1.0)
-	brass_mat.metallic = 0.62
-	brass_mat.roughness = 0.44
+		var s_std := StandardMaterial3D.new()
+		s_std.albedo_color = Color(0.16, 0.028, 0.032, 1.0)
+		s_std.roughness = 0.92
+		stain_mat = s_std
+
+		var b_std := StandardMaterial3D.new()
+		b_std.albedo_color = Color(0.66, 0.53, 0.28, 1.0)
+		b_std.metallic = 0.62
+		b_std.roughness = 0.44
+		brass_mat = b_std
 
 	# Solid wood bottom slab
 	_add_box(tray_body, Vector3(TRAY_W, 0.009, TRAY_D), Vector3(0.0, 0.0045, 0.0), wood_mat)
@@ -144,6 +163,19 @@ func _build_tray_visuals() -> void:
 	enemy_grab_socket.position = Vector3(0.0, 0.040, -0.182)
 	enemy_grab_socket.rotation = Vector3(deg_to_rad(-6.0), PI, 0.0)
 	tray_body.add_child(enemy_grab_socket)
+
+
+func _make_pot_atlas_mat(tex: Texture2D, uv_rect: Vector4, tint: Color, rough: float, metal: float) -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = preload("res://shaders/psx_surface.gdshader")
+	sm.set_shader_parameter("albedo_color", tint)
+	sm.set_shader_parameter("use_texture", true)
+	sm.set_shader_parameter("albedo_texture", tex)
+	sm.set_shader_parameter("uv_rect", uv_rect)
+	sm.set_shader_parameter("roughness_value", rough)
+	sm.set_shader_parameter("metallic_value", metal)
+	sm.set_shader_parameter("jitter_strength", 0.0)
+	return sm
 
 
 func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material) -> MeshInstance3D:

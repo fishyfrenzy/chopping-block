@@ -49,12 +49,12 @@ func _build_grounded_base_visuals() -> void:
 	jar_shadow.position = Vector3(0.0, -0.0032, 0.0)
 	add_child(jar_shadow)
 
-	# Subtle thick glass foot rim at the bottom of the jar so the base never looks sunk into the desk
+	# Subtle thick dirty antique Mason jar foot rim at the bottom so the base sits grounded on the desk
 	var rim_mat := StandardMaterial3D.new()
 	rim_mat.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-	rim_mat.albedo_color = Color(0.58, 0.68, 0.66, 0.52)
+	rim_mat.albedo_color = Color(0.40, 0.44, 0.30, 0.62)
 	rim_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	rim_mat.roughness = 0.25
+	rim_mat.roughness = 0.46
 
 	var base_ring := MeshInstance3D.new()
 	var ring_mesh := CylinderMesh.new()

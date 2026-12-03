@@ -836,28 +836,43 @@ def build_finger_jar():
         regions.append(r)
         return rect, r
 
-    r_glass_outer = reg("JAR GLASS OUTER", (0.03, 0.03, 0.62, 0.50), (145, 190, 195))
-    r_glass_inner = reg("JAR GLASS INNER", (0.03, 0.53, 0.62, 0.80), (115, 155, 162))
-    r_glass_base = reg("JAR BASE", (0.03, 0.83, 0.30, 0.97), (100, 138, 145))
-    r_lid_top = reg("METAL LID TOP", (0.65, 0.03, 0.97, 0.44), (155, 140, 118))
-    r_lid_rim = reg("METAL LID RIM", (0.65, 0.47, 0.97, 0.72), (132, 116, 98))
-    r_lid_bot = reg("METAL LID UNDERSIDE", (0.65, 0.75, 0.97, 0.97), (105, 92, 78))
+    r_glass_outer = reg("MASON GLASS BODY & GRIME", (0.03, 0.03, 0.62, 0.50), (140, 160, 128))
+    r_glass_inner = reg("DIRTY GLASS INNER", (0.03, 0.53, 0.62, 0.80), (108, 126, 98))
+    r_glass_base = reg("THICK GLASS BASE", (0.03, 0.83, 0.30, 0.97), (95, 112, 88))
+    r_lid_top = reg("RUSTED LID TOP (HIDDEN)", (0.65, 0.03, 0.97, 0.44), (140, 112, 86))
+    r_lid_rim = reg("RUSTED MASON RING BAND", (0.65, 0.47, 0.97, 0.72), (128, 92, 68))
+    r_lid_bot = reg("RING BAND INNER", (0.65, 0.75, 0.97, 0.97), (92, 72, 56))
 
-    sides = 12
+    sides = 14
     m_jar = MeshData("JarGlass", material_index=0)
+    # Classic vintage Mason jar profile: thick base ridge, broad body, high rounded shoulder,
+    # and 3 sculpted glass screw-thread ridges circling the wide mouth neck!
     outer_profile = [
-        (0.072, 0.000), (0.084, 0.012), (0.084, 0.145), (0.068, 0.172),
-        (0.070, 0.180), (0.068, 0.205), (0.061, 0.205),
+        (0.070, 0.000), (0.082, 0.008), (0.080, 0.015), (0.085, 0.022),
+        (0.085, 0.138), (0.079, 0.156), (0.066, 0.170),
+        # Glass screw-thread ridges on neck
+        (0.071, 0.176), (0.066, 0.181),
+        (0.072, 0.187), (0.066, 0.192),
+        (0.071, 0.198), (0.067, 0.205),
+        (0.060, 0.205),
     ]
     add_y_lathe(m_jar, outer_profile, sides=sides, rect=r_glass_outer[0], reg=r_glass_outer[1], flip_normals=True)
 
     inner_profile = [
-        (0.061, 0.205), (0.061, 0.172), (0.075, 0.145), (0.075, 0.014), (0.066, 0.010),
+        (0.060, 0.205), (0.060, 0.168), (0.076, 0.140), (0.076, 0.016), (0.066, 0.011),
     ]
     add_y_lathe(m_jar, inner_profile, sides=sides, rect=r_glass_inner[0], reg=r_glass_inner[1], flip_normals=True)
 
-    add_y_disk(m_jar, 0.000, 0.072, sides=sides, rect=(0.03, 0.83, 0.16, 0.97), reg=r_glass_base[1], face_up=False)
-    add_y_disk(m_jar, 0.010, 0.066, sides=sides, rect=(0.17, 0.83, 0.30, 0.97), reg=r_glass_base[1], face_up=True)
+    add_y_disk(m_jar, 0.000, 0.070, sides=sides, rect=(0.03, 0.83, 0.16, 0.97), reg=r_glass_base[1], face_up=False)
+    add_y_disk(m_jar, 0.011, 0.066, sides=sides, rect=(0.17, 0.83, 0.30, 0.97), reg=r_glass_base[1], face_up=True)
+
+    # Open rusted vintage metal canning ring band sitting around the lower neck threads
+    # (open center so severed fingers drop straight into the jar!)
+    m_collar = MeshData("JarCollar", material_index=1)
+    collar_profile = [
+        (0.067, 0.168), (0.074, 0.170), (0.075, 0.180), (0.074, 0.184), (0.068, 0.183),
+    ]
+    add_y_lathe(m_collar, collar_profile, sides=sides, rect=r_lid_rim[0], reg=r_lid_rim[1], flip_normals=True)
 
     m_lid = MeshData("JarLid", material_index=1)
     lid_profile = [(0.071, 0.000), (0.071, 0.022), (0.067, 0.025)]
@@ -867,11 +882,12 @@ def build_finger_jar():
 
     root = SceneNode("FingerJar")
     root.add_child(SceneNode("Jar_Glass", m_jar))
+    root.add_child(SceneNode("Jar_Collar", m_collar))
     root.add_child(SceneNode("Jar_Lid", m_lid, translation=(0.165, 0.0, 0.035), rotation_euler=(0.0, 0.45, 0.0)))
 
     materials = [
-        {"name": "JarGlass", "baseColorFactor": [0.76, 0.86, 0.84, 0.28], "roughnessFactor": 0.18, "metallicFactor": 0.05, "alphaMode": "BLEND"},
-        {"name": "JarLidMetal", "baseColorFactor": [0.46, 0.40, 0.32, 1.0], "roughnessFactor": 0.65, "metallicFactor": 0.72},
+        {"name": "JarGlass", "baseColorFactor": [0.64, 0.68, 0.52, 0.30], "roughnessFactor": 0.28, "metallicFactor": 0.04, "alphaMode": "BLEND"},
+        {"name": "JarLidMetal", "baseColorFactor": [0.42, 0.30, 0.22, 1.0], "roughnessFactor": 0.78, "metallicFactor": 0.58},
     ]
     return root, materials, regions
 
@@ -1782,6 +1798,42 @@ def validate_scene(name: str, root: SceneNode):
     print(f"  [OK] {name:16s} | verts: {vert_count:4d} | tris: {tri_count:4d}")
 
 
+def export_procedural_uv_templates():
+    procedural_specs = [
+        (
+            "trench_coat_merchant",
+            [
+                UVRegion("OUTER TRENCH COAT FABRIC", (0.03, 0.03, 0.48, 0.48), (112, 94, 72)),
+                UVRegion("INNER QUILTED LINING", (0.52, 0.03, 0.97, 0.48), (132, 48, 44)),
+                UVRegion("LAPELS, COLLAR & POCKETS", (0.03, 0.52, 0.48, 0.76), (86, 70, 54)),
+                UVRegion("DARK HAT & INNER VEST", (0.52, 0.52, 0.97, 0.76), (54, 48, 46)),
+                UVRegion("MERCHANT HANDS", (0.03, 0.80, 0.48, 0.97), (168, 136, 112)),
+                UVRegion("BRASS BUTTONS & HOOKS", (0.52, 0.80, 0.97, 0.97), (182, 146, 76)),
+            ],
+        ),
+        (
+            "flap_scoreboard",
+            [
+                UVRegion("AGED FLIP CARD PAPER", (0.03, 0.03, 0.48, 0.48), (224, 212, 186)),
+                UVRegion("WALL METAL FRAME", (0.52, 0.03, 0.97, 0.48), (64, 58, 54)),
+                UVRegion("BASEMENT BACK WALL", (0.03, 0.52, 0.62, 0.97), (58, 50, 44)),
+                UVRegion("BRASS RINGS & SCONCE HOOD", (0.66, 0.52, 0.97, 0.97), (176, 140, 74)),
+            ],
+        ),
+        (
+            "pot_tray",
+            [
+                UVRegion("OXBLOOD FELT BED", (0.03, 0.03, 0.56, 0.62), (118, 32, 34)),
+                UVRegion("DARK WOOD RAILS", (0.60, 0.03, 0.97, 0.62), (112, 78, 56)),
+                UVRegion("BRASS CORNER BRACKETS", (0.03, 0.66, 0.97, 0.97), (178, 142, 74)),
+            ],
+        ),
+    ]
+    for name, regions in procedural_specs:
+        export_uv_template(name, regions, UV_DIR / f"{name}_uv_template.png")
+        print(f"  [UV] {name:24s} -> assets/uv_templates/{name}_uv_template.png")
+
+
 def main():
     builders = [
         ("desk", build_desk, True),
@@ -1808,6 +1860,7 @@ def main():
         if emit_uv:
             export_uv_template(name, regions, UV_DIR / f"{name}_uv_template.png")
 
+    export_procedural_uv_templates()
     print("\nAll models (.glb + .obj) and UV templates generated cleanly!")
 
 

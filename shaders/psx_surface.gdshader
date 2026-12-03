@@ -4,6 +4,7 @@ render_mode diffuse_lambert, specular_disabled, cull_disabled;
 uniform vec4 albedo_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform sampler2D albedo_texture : source_color, filter_nearest, repeat_enable;
 uniform bool use_texture = false;
+uniform vec4 uv_rect = vec4(0.0, 0.0, 1.0, 1.0);
 uniform float roughness_value : hint_range(0.0, 1.0) = 0.85;
 uniform float metallic_value : hint_range(0.0, 1.0) = 0.0;
 uniform vec3 emission_color : source_color = vec3(0.0, 0.0, 0.0);
@@ -59,7 +60,8 @@ void fragment() {
 
 	vec4 base = albedo_color;
 	if (use_texture) {
-		base *= texture(albedo_texture, UV);
+		vec2 sampled_uv = mix(uv_rect.xy, uv_rect.zw, UV);
+		base *= texture(albedo_texture, sampled_uv);
 	}
 	float dark_mult = 1.0 - smoothstep(0.0, 0.85, fade_t) * 0.94;
 	base.rgb *= dark_mult;

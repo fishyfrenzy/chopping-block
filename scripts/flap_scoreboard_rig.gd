@@ -27,13 +27,20 @@ func _ready() -> void:
 	set_score(0, 0, true)
 
 
-func _make_psx_mat(albedo: Color, rough: float = 0.88, metal: float = 0.0, tex: Texture2D = null) -> ShaderMaterial:
+func _make_psx_mat(
+	albedo: Color,
+	rough: float = 0.88,
+	metal: float = 0.0,
+	tex: Texture2D = null,
+	uv_rect: Vector4 = Vector4(0.0, 0.0, 1.0, 1.0)
+) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://shaders/psx_surface.gdshader")
 	mat.set_shader_parameter("albedo_color", albedo)
 	mat.set_shader_parameter("use_texture", tex != null)
 	if tex != null:
 		mat.set_shader_parameter("albedo_texture", tex)
+		mat.set_shader_parameter("uv_rect", uv_rect)
 	mat.set_shader_parameter("roughness_value", rough)
 	mat.set_shader_parameter("metallic_value", metal)
 	mat.set_shader_parameter("jitter_strength", 0.0)
@@ -73,11 +80,19 @@ func _build_card_paper_texture() -> ImageTexture:
 
 
 func _build_wall_panels() -> void:
-	var wall_tex := _build_wall_grime_texture()
-	var card_tex := _build_card_paper_texture()
+	# Automatically load drop-in ChatGPT atlas: assets/textures/flap_scoreboard_albedo.png
+	var user_atlas := PSXMaterialHelper.try_load_user_texture("flap_scoreboard")
+	var has_atlas := (user_atlas != null)
+	var full_uv := Vector4(0.0, 0.0, 1.0, 1.0)
+
+	var wall_tex := user_atlas if has_atlas else _build_wall_grime_texture()
+	var card_tex := user_atlas if has_atlas else _build_card_paper_texture()
 
 	# Subtle dim basement back wall right behind the mounted HOME & AWAY panels
-	var wall_mat := _make_psx_mat(Color(0.065, 0.055, 0.048, 1.0), 0.96, 0.0, wall_tex)
+	var wall_mat := _make_psx_mat(
+		Color(0.32, 0.30, 0.28, 1.0) if has_atlas else Color(0.065, 0.055, 0.048, 1.0),
+		0.96, 0.0, wall_tex, Vector4(0.03, 0.52, 0.62, 0.97) if has_atlas else full_uv
+	)
 	var back_wall := MeshInstance3D.new()
 	var bwm := BoxMesh.new()
 	bwm.size = Vector3(2.8, 1.6, 0.04)
@@ -86,10 +101,22 @@ func _build_wall_panels() -> void:
 	back_wall.material_override = wall_mat
 	add_child(back_wall)
 
-	var frame_mat := _make_psx_mat(Color(0.10, 0.085, 0.075, 1.0), 0.88, 0.25)
-	var steel_mat := _make_psx_mat(Color(0.26, 0.24, 0.22, 1.0), 0.55, 0.70)
-	var brass_mat := _make_psx_mat(Color(0.62, 0.48, 0.24, 1.0), 0.50, 0.68)
-	var card_mat := _make_psx_mat(Color(0.84, 0.79, 0.68, 1.0), 0.84, 0.0, card_tex)
+	var frame_mat := _make_psx_mat(
+		Color.WHITE if has_atlas else Color(0.10, 0.085, 0.075, 1.0),
+		0.88, 0.25, user_atlas if has_atlas else null, Vector4(0.52, 0.03, 0.97, 0.48) if has_atlas else full_uv
+	)
+	var steel_mat := _make_psx_mat(
+		Color(0.85, 0.85, 0.85, 1.0) if has_atlas else Color(0.26, 0.24, 0.22, 1.0),
+		0.55, 0.70, user_atlas if has_atlas else null, Vector4(0.52, 0.03, 0.97, 0.48) if has_atlas else full_uv
+	)
+	var brass_mat := _make_psx_mat(
+		Color.WHITE if has_atlas else Color(0.62, 0.48, 0.24, 1.0),
+		0.50, 0.68, user_atlas if has_atlas else null, Vector4(0.66, 0.52, 0.97, 0.97) if has_atlas else full_uv
+	)
+	var card_mat := _make_psx_mat(
+		Color.WHITE if has_atlas else Color(0.84, 0.79, 0.68, 1.0),
+		0.84, 0.0, card_tex, Vector4(0.03, 0.03, 0.48, 0.48) if has_atlas else full_uv
+	)
 	var card_dark_mat := _make_psx_mat(Color(0.15, 0.13, 0.11, 1.0), 0.90, 0.05)
 
 	# LEFT wall panel: HOME (from player POV, left of the shadowy opponent)

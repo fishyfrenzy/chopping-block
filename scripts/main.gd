@@ -2383,7 +2383,7 @@ func _enter_trench_coat_shop() -> void:
 	if merchant_rig != null:
 		await merchant_rig.play_walk_in_closed(audio)
 		# 3. Zoom in ~50% (FOV ~33 deg) right as he opens his coat so item titles & prices are razor-clear!
-		camera_rig.set_focus_look(Vector3(5.8, 0.0, 0.0), -22.0)
+		camera_rig.set_focus_look(Vector3(7.5, 0.0, 0.0), -23.0)
 		await merchant_rig.play_open_coat(audio)
 
 	_phase = Phase.SHOP
@@ -2457,7 +2457,7 @@ func _on_buy_shop_item(idx: int) -> void:
 	await get_tree().create_timer(0.45).timeout
 
 	# Return smoothly to tight zoomed-in shop view
-	camera_rig.set_focus_look(Vector3(5.8, 0.0, 0.0), -22.0)
+	camera_rig.set_focus_look(Vector3(7.5, 0.0, 0.0), -23.0)
 	_shop_buying = false
 	_save_run_state()
 	_update_ui()
