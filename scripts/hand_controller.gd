@@ -92,6 +92,9 @@ func _ready() -> void:
 		0.0,
 		fallback_key
 	)
+	for sm in _all_materials:
+		sm.set_shader_parameter("z_fade_start", 0.145)
+		sm.set_shader_parameter("z_fade_end", 0.312)
 
 	for fname in FINGER_ORDER:
 		var fnode := model_root.find_child("Finger_" + fname, true, false) as Node3D

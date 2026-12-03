@@ -298,14 +298,14 @@ func _has_seen_intro() -> bool:
 	var parsed: Variant = JSON.parse_string(f.get_as_text())
 	f.close()
 	if parsed is Dictionary:
-		return bool((parsed as Dictionary).get("intro_seen", false))
+		return bool((parsed as Dictionary).get("intro_v2_seen", false))
 	return false
 
 
 func _mark_intro_seen() -> void:
 	var f := FileAccess.open(PROFILE_PATH, FileAccess.WRITE)
 	if f != null:
-		f.store_string(JSON.stringify({"intro_seen": true}))
+		f.store_string(JSON.stringify({"intro_v2_seen": true}))
 		f.close()
 
 
@@ -867,6 +867,7 @@ func _on_menu_continue() -> void:
 		_has_active_run = true
 		_leave_main_menu_to_table()
 		if not _lucky_ring_equipped and _round_num == 1 and _jar_count == 0 and player_left_hand.get_attached_count() == 5:
+			_intro_tutorial_active = not _has_seen_intro()
 			_enter_ring_pick()
 		else:
 			_setup_round(_round_num)
@@ -1059,15 +1060,15 @@ func _enter_ring_pick() -> void:
 		await get_tree().create_timer(0.55).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_ring_1", "A CHARM FOR YOUR FIRST HAND.")
+		await dialogue_box.say_id("intro_ring_1", "ALLOW ME TO OFFER A SMALL COURTESY.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_ring_2", "SLIP THE LUCKY RING ON. IT READS MY TELLS.")
+		await dialogue_box.say_id("intro_ring_2", "PUT IT ON. SEE IF THE NUMBERS SAVE YOU.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 		_phase = Phase.RING_PICK
 		_update_ui()
-		dialogue_box.show_persistent_id("intro_ring_prompt", "TAKE THE RING FROM THE BOX.")
+		dialogue_box.show_persistent_id("intro_ring_prompt", "IT WON'T BITE... THE CLEAVER MIGHT.")
 		return
 
 	_phase = Phase.RING_PICK
@@ -1184,7 +1185,7 @@ func _on_equip_lucky_ring() -> void:
 		await get_tree().create_timer(0.36).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_odds_1", "THESE ARE MY ODDS FOR THIS ROUND.")
+		await dialogue_box.say_id("intro_odds_1", "EVERY PLAYER HERE HAS A LEAN.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 
@@ -1203,7 +1204,7 @@ func _on_equip_lucky_ring() -> void:
 		await get_tree().create_timer(0.36).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_thumb_1", "IT SITS ON YOUR THUMB. LOSE THE THUMB, LOSE THE SIGHT.")
+		await dialogue_box.say_id("intro_thumb_1", "A RING ONLY SERVES ATTACHED FLESH.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 
@@ -1287,15 +1288,15 @@ func _setup_round(round_number: int) -> void:
 		await get_tree().create_timer(0.38).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_ante_1", "ONE FINGER TO SIT AT THE TABLE.")
+		await dialogue_box.say_id("intro_ante_1", "ONE FINGER TO PLAY.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_ante_2", "CHOP YOUR OWN — OR PULL FROM YOUR JAR LATER.")
+		await dialogue_box.say_id("intro_ante_2", "THE GLASS IS EMPTY... YOUR HAND ISN'T... YET")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 		_phase = Phase.ANTE
 		_update_ui()
-		dialogue_box.show_persistent_id("intro_ante_prompt", "PAY ONE FINGER INTO THE TRAY.")
+		dialogue_box.show_persistent_id("intro_ante_prompt", "GO ON. JUST ONE.")
 		return
 
 	_phase = Phase.ANTE
@@ -1468,10 +1469,10 @@ func _continue_player_ante_payment() -> void:
 		await get_tree().create_timer(0.34).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_bo3_1", "MATCHED. BEST OF THREE.")
+		await dialogue_box.say_id("intro_bo3_1", "AN EYE FOR AN EYE...")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_bo3_2", "WINNER TAKES THE TRAY.")
+		await dialogue_box.say_id("intro_bo3_2", "WINNER TAKES ALL.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 		dialogue_box.hide_dialogue()
