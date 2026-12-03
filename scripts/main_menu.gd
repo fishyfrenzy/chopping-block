@@ -504,7 +504,7 @@ func _build_ui() -> void:
 	_root.add_child(bottom_bar)
 
 	var left_hint := Label.new()
-	left_hint.text = "CHOPPING BLOCK  •  v0.15.0"
+	left_hint.text = "CHOPPING BLOCK  •  v0.16.0"
 	left_hint.anchor_top = 0.0
 	left_hint.anchor_bottom = 1.0
 	left_hint.offset_left = 26

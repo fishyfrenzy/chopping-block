@@ -2372,16 +2372,19 @@ func _enter_trench_coat_shop() -> void:
 	player_right_hand.return_to_home()
 	player_right_hand.set_pose(HandController.Pose.IDLE)
 
-	# 1. Opponent #3 stands up and walks away
-	camera_rig.set_focus_look(Vector3(2.5, 0.0, 0.0), -1.5)
+	# 1. Opponent #3 shadow stands up and walks away
+	camera_rig.set_focus_look(Vector3(3.0, 0.0, 0.0), -2.0)
 	await _retract_enemy_hands()
 	if opponent_rig != null:
 		await opponent_rig.play_stand_and_walk_away(audio, 1.0)
-	await get_tree().create_timer(0.32).timeout
+	await get_tree().create_timer(0.28).timeout
 
-	# 2. Trench Coat Merchant walks center frame holding closed coat from outside -> swings coat wide open!
+	# 2. Trench Coat Merchant walks center frame holding closed coat from outside
 	if merchant_rig != null:
-		await merchant_rig.play_enter_and_open(audio)
+		await merchant_rig.play_walk_in_closed(audio)
+		# 3. Zoom in ~50% (FOV ~33 deg) right as he opens his coat so item titles & prices are razor-clear!
+		camera_rig.set_focus_look(Vector3(5.8, 0.0, 0.0), -22.0)
+		await merchant_rig.play_open_coat(audio)
 
 	_phase = Phase.SHOP
 	_update_ui()
@@ -2427,7 +2430,7 @@ func _on_buy_shop_item(idx: int) -> void:
 	merchant_rig.set_hovered_item(-1)
 	_update_ui()
 
-	# 1. Pay finger currency: pop severed fingers from Jar and toss them into the merchant's trench coat pocket!
+	# 1. Pay finger currency: pop severed fingers from Jar and toss them straight into his coat pocket!
 	var jar_mouth := finger_jar.drop_point.global_position
 	for _c in range(cost):
 		_jar_count -= 1
@@ -2438,7 +2441,8 @@ func _on_buy_shop_item(idx: int) -> void:
 		await _fly_finger_into_merchant_pocket(jar_mouth, pinfo["pos"], int(pinfo["side"]))
 		await get_tree().create_timer(0.06).timeout
 
-	# 2. Purchased item leaves the open trench coat and arcs straight into your open Jewelry Box!
+	# 2. Ease camera slightly toward your open Jewelry Box as the purchased item arcs inside!
+	camera_rig.set_focus_look(Vector3(-4.5, -8.5, 0.0), -8.0)
 	var item_from := merchant_rig.get_item_world_pos(idx)
 	merchant_rig.mark_item_sold(idx)
 	audio.play_peg_click()
@@ -2450,7 +2454,10 @@ func _on_buy_shop_item(idx: int) -> void:
 	)
 	if smoke_callout != null:
 		smoke_callout.show_outcome("STORED IN BOX", Color(0.96, 0.86, 0.50, 1.0))
+	await get_tree().create_timer(0.45).timeout
 
+	# Return smoothly to tight zoomed-in shop view
+	camera_rig.set_focus_look(Vector3(5.8, 0.0, 0.0), -22.0)
 	_shop_buying = false
 	_save_run_state()
 	_update_ui()
@@ -2464,6 +2471,7 @@ func _on_leave_shop_pressed() -> void:
 	_update_ui()
 	_hide_callout()
 	jewelry_box.close_lid(0.28)
+	camera_rig.set_focus_look(Vector3(3.0, 0.0, 0.0), -2.0)
 
 	# 1. Trench Coat Merchant closes coat & walks off into the darkness
 	if merchant_rig != null:

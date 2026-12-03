@@ -1,9 +1,10 @@
 class_name FlapScoreboardRig
 extends Node3D
 
-# Mechanical tabletop / wall-mounted flip-card scoreboard behind the enemy: HOME vs AWAY.
-# Hinged bone-white number cards hang on twin brass binder rings and physically flip over
-# whenever a clash point is scored or reset.
+# Split wall-mounted flip-card scoreboards flanking the shadowy opponent on the back wall:
+#   HOME = mounted on the LEFT wall (from player POV)
+#   AWAY = mounted on the RIGHT wall (from player POV)
+# Hinged bone-white number flaps hang on twin brass rings and physically flip on every score!
 
 const MONO_FONT := preload("res://assets/fonts/buckshot_mono.ttf")
 
@@ -13,153 +14,207 @@ var _away_score: int = 0
 var _home_back_lbl: Label3D
 var _home_flip_pivot: Node3D
 var _home_flip_front_lbl: Label3D
-var _home_flip_back_lbl: Label3D
 var _home_tween: Tween = null
 
 var _away_back_lbl: Label3D
 var _away_flip_pivot: Node3D
 var _away_flip_front_lbl: Label3D
-var _away_flip_back_lbl: Label3D
 var _away_tween: Tween = null
 
 
 func _ready() -> void:
-	_build_board()
+	_build_wall_panels()
 	set_score(0, 0, true)
 
 
-func _make_psx_mat(albedo: Color, rough: float = 0.85, metal: float = 0.0, em_col: Color = Color.BLACK, em_energy: float = 0.0) -> ShaderMaterial:
+func _make_psx_mat(albedo: Color, rough: float = 0.88, metal: float = 0.0, tex: Texture2D = null) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = preload("res://shaders/psx_surface.gdshader")
 	mat.set_shader_parameter("albedo_color", albedo)
-	mat.set_shader_parameter("use_texture", false)
+	mat.set_shader_parameter("use_texture", tex != null)
+	if tex != null:
+		mat.set_shader_parameter("albedo_texture", tex)
 	mat.set_shader_parameter("roughness_value", rough)
 	mat.set_shader_parameter("metallic_value", metal)
-	mat.set_shader_parameter("emission_color", em_col)
-	mat.set_shader_parameter("emission_energy", em_energy)
 	mat.set_shader_parameter("jitter_strength", 0.0)
 	return mat
 
 
-func _build_board() -> void:
+func _build_wall_grime_texture() -> ImageTexture:
+	var w := 64
+	var h := 64
+	var img := Image.create(w, h, false, Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4091
+	for y in range(h):
+		var plank_line := (y % 16 == 0)
+		for x in range(w):
+			var n := rng.randf_range(-0.08, 0.08)
+			var grain := sin(float(x) * 0.35 + float(y) * 0.12) * 0.05
+			var v := clampf(0.84 + n + grain - (0.28 if plank_line else 0.0), 0.35, 1.0)
+			img.set_pixel(x, y, Color(v, v * 0.96, v * 0.90))
+	return ImageTexture.create_from_image(img)
+
+
+func _build_card_paper_texture() -> ImageTexture:
+	var w := 32
+	var h := 32
+	var img := Image.create(w, h, false, Image.FORMAT_RGB8)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7713
+	for y in range(h):
+		for x in range(w):
+			var edge := minf(minf(float(x), float(w - 1 - x)), minf(float(y), float(h - 1 - y)))
+			var vig := clampf(edge / 4.0, 0.0, 1.0)
+			var stain := rng.randf_range(-0.06, 0.04)
+			var v := clampf(lerpf(0.76, 0.98, vig) + stain, 0.62, 1.0)
+			img.set_pixel(x, y, Color(v, v * 0.96, v * 0.88))
+	return ImageTexture.create_from_image(img)
+
+
+func _build_wall_panels() -> void:
+	var wall_tex := _build_wall_grime_texture()
+	var card_tex := _build_card_paper_texture()
+
+	# Subtle dim basement back wall right behind the mounted HOME & AWAY panels
+	var wall_mat := _make_psx_mat(Color(0.065, 0.055, 0.048, 1.0), 0.96, 0.0, wall_tex)
+	var back_wall := MeshInstance3D.new()
+	var bwm := BoxMesh.new()
+	bwm.size = Vector3(2.8, 1.6, 0.04)
+	back_wall.mesh = bwm
+	back_wall.position = Vector3(0.0, 0.32, -0.04)
+	back_wall.material_override = wall_mat
+	add_child(back_wall)
+
 	var frame_mat := _make_psx_mat(Color(0.10, 0.085, 0.075, 1.0), 0.88, 0.25)
-	var steel_mat := _make_psx_mat(Color(0.28, 0.26, 0.24, 1.0), 0.55, 0.70)
+	var steel_mat := _make_psx_mat(Color(0.26, 0.24, 0.22, 1.0), 0.55, 0.70)
 	var brass_mat := _make_psx_mat(Color(0.62, 0.48, 0.24, 1.0), 0.50, 0.68)
-	var card_mat := _make_psx_mat(Color(0.84, 0.79, 0.68, 1.0), 0.82, 0.0)
-	var card_dark_mat := _make_psx_mat(Color(0.16, 0.14, 0.12, 1.0), 0.88, 0.05)
+	var card_mat := _make_psx_mat(Color(0.84, 0.79, 0.68, 1.0), 0.84, 0.0, card_tex)
+	var card_dark_mat := _make_psx_mat(Color(0.15, 0.13, 0.11, 1.0), 0.90, 0.05)
 
-	# Dark weathered metal easel / hanging frame
-	var back_plate := MeshInstance3D.new()
-	var bpm := BoxMesh.new()
-	bpm.size = Vector3(0.42, 0.25, 0.022)
-	back_plate.mesh = bpm
-	back_plate.material_override = frame_mat
-	add_child(back_plate)
-
-	# Top & bottom steel trim rails
-	for sy in [-1.0, 1.0]:
-		var rail := MeshInstance3D.new()
-		var rm := BoxMesh.new()
-		rm.size = Vector3(0.432, 0.014, 0.028)
-		rail.mesh = rm
-		rail.position = Vector3(0.0, sy * 0.125, 0.002)
-		rail.material_override = steel_mat
-		add_child(rail)
-
-	# Support stand post descending into the dark behind the desk
-	var post := MeshInstance3D.new()
-	var pm := CylinderMesh.new()
-	pm.top_radius = 0.012
-	pm.bottom_radius = 0.016
-	pm.height = 0.55
-	pm.radial_segments = 8
-	post.mesh = pm
-	post.position = Vector3(0.0, -0.38, -0.012)
-	post.material_override = steel_mat
-	add_child(post)
-
-	# Center vertical divider
-	var div := MeshInstance3D.new()
-	var dm := BoxMesh.new()
-	dm.size = Vector3(0.010, 0.236, 0.028)
-	div.mesh = dm
-	div.position = Vector3(0.0, 0.0, 0.003)
-	div.material_override = steel_mat
-	add_child(div)
-
-	# Overhead tiny brass gallery hood + warm sconce light so HOME / AWAY is always legible in the shadows
-	var hood := MeshInstance3D.new()
-	var hm := BoxMesh.new()
-	hm.size = Vector3(0.24, 0.016, 0.048)
-	hood.mesh = hm
-	hood.position = Vector3(0.0, 0.145, 0.028)
-	hood.material_override = brass_mat
-	add_child(hood)
-
-	var sconce := OmniLight3D.new()
-	sconce.position = Vector3(0.0, 0.12, 0.13)
-	sconce.light_color = Color(1.0, 0.84, 0.56)
-	sconce.light_energy = 0.42
-	sconce.omni_range = 0.65
-	add_child(sconce)
-
-	# Build left (HOME) and right (AWAY) flip-card assemblies
-	var home_parts := _build_side(-0.102, "HOME", Color(0.95, 0.84, 0.48), card_mat, card_dark_mat, brass_mat)
+	# LEFT wall panel: HOME (from player POV, left of the shadowy opponent)
+	var home_mount := Node3D.new()
+	home_mount.name = "HomeWallPanel"
+	home_mount.position = Vector3(-0.52, 0.25, 0.0)
+	home_mount.rotation = Vector3(0.0, deg_to_rad(14.0), 0.0)
+	add_child(home_mount)
+	var home_parts := _build_single_wall_panel(
+		home_mount, "HOME", Color(0.95, 0.84, 0.48),
+		frame_mat, steel_mat, brass_mat, card_mat, card_dark_mat
+	)
 	_home_back_lbl = home_parts["back_lbl"]
 	_home_flip_pivot = home_parts["pivot"]
 	_home_flip_front_lbl = home_parts["front_lbl"]
-	_home_flip_back_lbl = home_parts["under_lbl"]
 
-	var away_parts := _build_side(0.102, "AWAY", Color(0.90, 0.34, 0.28), card_mat, card_dark_mat, brass_mat)
+	# RIGHT wall panel: AWAY (from player POV, right of the shadowy opponent)
+	var away_mount := Node3D.new()
+	away_mount.name = "AwayWallPanel"
+	away_mount.position = Vector3(0.52, 0.25, 0.0)
+	away_mount.rotation = Vector3(0.0, deg_to_rad(-14.0), 0.0)
+	add_child(away_mount)
+	var away_parts := _build_single_wall_panel(
+		away_mount, "AWAY", Color(0.90, 0.36, 0.28),
+		frame_mat, steel_mat, brass_mat, card_mat, card_dark_mat
+	)
 	_away_back_lbl = away_parts["back_lbl"]
 	_away_flip_pivot = away_parts["pivot"]
 	_away_flip_front_lbl = away_parts["front_lbl"]
-	_away_flip_back_lbl = away_parts["under_lbl"]
 
 
-func _build_side(
-	x_pos: float,
+func _build_single_wall_panel(
+	parent: Node3D,
 	header_text: String,
 	header_col: Color,
+	frame_mat: ShaderMaterial,
+	steel_mat: ShaderMaterial,
+	brass_mat: ShaderMaterial,
 	card_mat: ShaderMaterial,
-	card_dark_mat: ShaderMaterial,
-	brass_mat: ShaderMaterial
+	card_dark_mat: ShaderMaterial
 ) -> Dictionary:
-	# Stencil header (HOME / AWAY)
+	# Wall-mounted dark metal backing plate bolted flush to the wall (no floor post!)
+	var plate := MeshInstance3D.new()
+	var pm := BoxMesh.new()
+	pm.size = Vector3(0.225, 0.265, 0.018)
+	plate.mesh = pm
+	plate.material_override = frame_mat
+	parent.add_child(plate)
+
+	# Top & bottom steel trim strips
+	for sy in [-1.0, 1.0]:
+		var rail := MeshInstance3D.new()
+		var rm := BoxMesh.new()
+		rm.size = Vector3(0.236, 0.013, 0.024)
+		rail.mesh = rm
+		rail.position = Vector3(0.0, sy * 0.132, 0.002)
+		rail.material_override = steel_mat
+		parent.add_child(rail)
+
+	# 4 corner wall-mounting rivets
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			var bolt := MeshInstance3D.new()
+			var bm := CylinderMesh.new()
+			bm.top_radius = 0.006
+			bm.bottom_radius = 0.006
+			bm.height = 0.010
+			bm.radial_segments = 6
+			bolt.mesh = bm
+			bolt.rotation.x = PI * 0.5
+			bolt.position = Vector3(sx * 0.098, sy * 0.114, 0.010)
+			bolt.material_override = steel_mat
+			parent.add_child(bolt)
+
+	# Tiny wall-mounted brass gallery light hood & faint localized sconce light
+	var hood := MeshInstance3D.new()
+	var hm := BoxMesh.new()
+	hm.size = Vector3(0.14, 0.014, 0.044)
+	hood.mesh = hm
+	hood.position = Vector3(0.0, 0.150, 0.026)
+	hood.material_override = brass_mat
+	parent.add_child(hood)
+
+	var sconce := OmniLight3D.new()
+	sconce.position = Vector3(0.0, 0.115, 0.13)
+	sconce.light_color = Color(1.0, 0.84, 0.56)
+	sconce.light_energy = 0.34
+	sconce.omni_range = 0.58
+	parent.add_child(sconce)
+
+	# Stencil header (HOME or AWAY)
 	var hdr := Label3D.new()
 	hdr.text = header_text
 	hdr.font = MONO_FONT
-	hdr.font_size = 42
+	hdr.font_size = 44
 	hdr.outline_size = 6
-	hdr.pixel_size = 0.00086
+	hdr.pixel_size = 0.00088
 	hdr.shaded = false
 	hdr.modulate = header_col
 	hdr.outline_modulate = Color(0.04, 0.03, 0.025, 0.95)
-	hdr.position = Vector3(x_pos, 0.090, 0.015)
-	add_child(hdr)
+	hdr.position = Vector3(0.0, 0.095, 0.013)
+	parent.add_child(hdr)
 
-	# Static recessed backing card (visible underneath while top flap flips over!)
+	# Static recessed backing card (visible underneath while top flap flips up!)
 	var back_card := MeshInstance3D.new()
 	var bcm := BoxMesh.new()
-	bcm.size = Vector3(0.156, 0.148, 0.004)
+	bcm.size = Vector3(0.168, 0.156, 0.004)
 	back_card.mesh = bcm
-	back_card.position = Vector3(x_pos, -0.022, 0.013)
+	back_card.position = Vector3(0.0, -0.024, 0.011)
 	back_card.material_override = card_mat
-	add_child(back_card)
+	parent.add_child(back_card)
 
 	var back_lbl := Label3D.new()
 	back_lbl.text = "0"
 	back_lbl.font = MONO_FONT
-	back_lbl.font_size = 112
+	back_lbl.font_size = 118
 	back_lbl.outline_size = 0
-	back_lbl.pixel_size = 0.00096
+	back_lbl.pixel_size = 0.00098
 	back_lbl.shaded = false
-	back_lbl.modulate = Color(0.10, 0.08, 0.07, 1.0)
-	back_lbl.position = Vector3(x_pos, -0.026, 0.0168)
-	add_child(back_lbl)
+	back_lbl.modulate = Color(0.09, 0.075, 0.065, 1.0)
+	back_lbl.position = Vector3(0.0, -0.028, 0.015)
+	parent.add_child(back_lbl)
 
-	# Twin brass binder rings at the top hinge of the flap card
-	for rx in [-0.044, 0.044]:
+	# Twin brass binder rings along top hinge
+	for rx in [-0.046, 0.046]:
 		var ring := MeshInstance3D.new()
 		var tm := TorusMesh.new()
 		tm.inner_radius = 0.007
@@ -168,60 +223,46 @@ func _build_side(
 		tm.ring_segments = 6
 		ring.mesh = tm
 		ring.rotation = Vector3(0.0, PI * 0.5, 0.0)
-		ring.position = Vector3(x_pos + rx, 0.054, 0.019)
+		ring.position = Vector3(rx, 0.056, 0.017)
 		ring.material_override = brass_mat
-		add_child(ring)
+		parent.add_child(ring)
 
-	# Hinged flipping flap card pivoted along the top binder rings (y = 0.052)
+	# Hinged flipping flap card pivoted along the top binder rings
 	var pivot := Node3D.new()
-	pivot.position = Vector3(x_pos, 0.052, 0.019)
-	add_child(pivot)
+	pivot.position = Vector3(0.0, 0.054, 0.017)
+	parent.add_child(pivot)
 
 	var flap_mesh := MeshInstance3D.new()
 	var fm := BoxMesh.new()
-	fm.size = Vector3(0.156, 0.148, 0.005)
+	fm.size = Vector3(0.168, 0.156, 0.005)
 	flap_mesh.mesh = fm
-	flap_mesh.position = Vector3(0.0, -0.074, 0.0)
+	flap_mesh.position = Vector3(0.0, -0.078, 0.0)
 	flap_mesh.material_override = card_mat
 	pivot.add_child(flap_mesh)
 
-	# Thin dark underside border on back of flap so flip motion reads crisply
 	var flap_back_trim := MeshInstance3D.new()
 	var fbm := BoxMesh.new()
-	fbm.size = Vector3(0.148, 0.140, 0.002)
+	fbm.size = Vector3(0.158, 0.146, 0.002)
 	flap_back_trim.mesh = fbm
-	flap_back_trim.position = Vector3(0.0, -0.074, -0.003)
+	flap_back_trim.position = Vector3(0.0, -0.078, -0.003)
 	flap_back_trim.material_override = card_dark_mat
 	pivot.add_child(flap_back_trim)
 
 	var front_lbl := Label3D.new()
 	front_lbl.text = "0"
 	front_lbl.font = MONO_FONT
-	front_lbl.font_size = 112
+	front_lbl.font_size = 118
 	front_lbl.outline_size = 0
-	front_lbl.pixel_size = 0.00096
+	front_lbl.pixel_size = 0.00098
 	front_lbl.shaded = false
-	front_lbl.modulate = Color(0.09, 0.07, 0.06, 1.0)
-	front_lbl.position = Vector3(0.0, -0.078, 0.004)
+	front_lbl.modulate = Color(0.09, 0.075, 0.065, 1.0)
+	front_lbl.position = Vector3(0.0, -0.082, 0.004)
 	pivot.add_child(front_lbl)
-
-	var under_lbl := Label3D.new()
-	under_lbl.text = ""
-	under_lbl.font = MONO_FONT
-	under_lbl.font_size = 96
-	under_lbl.outline_size = 0
-	under_lbl.pixel_size = 0.00090
-	under_lbl.shaded = false
-	under_lbl.modulate = Color(0.55, 0.50, 0.44, 0.45)
-	under_lbl.rotation = Vector3(PI, 0.0, 0.0)
-	under_lbl.position = Vector3(0.0, -0.078, -0.005)
-	pivot.add_child(under_lbl)
 
 	return {
 		"back_lbl": back_lbl,
 		"pivot": pivot,
 		"front_lbl": front_lbl,
-		"under_lbl": under_lbl,
 	}
 
 
@@ -265,13 +306,11 @@ func _flip_side(is_home: bool, new_val: int) -> void:
 		if _away_tween != null and _away_tween.is_valid():
 			_away_tween.kill()
 
-	# Underneath shows the NEW number immediately as the OLD flap flips up and over!
 	back_lbl.text = str(new_val)
 	front_lbl.text = str(old_val)
 	pivot.rotation.x = 0.0
 
 	var tw := create_tween()
-	# Flip card upward and backward over the brass binder rings (-178 deg), then snap fresh card down
 	tw.tween_property(pivot, "rotation:x", deg_to_rad(-165.0), 0.24).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
 	tw.tween_callback(func():
 		front_lbl.text = str(new_val)

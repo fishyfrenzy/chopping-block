@@ -235,7 +235,7 @@ transform = Transform3D(1.08, 0, 0, 0, 1.08, 0, 0, 0, 1.08, -0.495, 0.005, 0.115
 transform = Transform3D(0.9962, 0, 0.0872, 0, 1, 0, -0.0872, 0, 0.9962, -0.252, 0.005, 0.045)
 
 [node name="FlapScoreboardRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("20_flap_board")]
-transform = Transform3D(0.9272, 0, -0.3746, 0, 1, 0, 0.3746, 0, 0.9272, 0.58, 0.22, -0.8)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.03, 0, -0.84)
 
 [node name="SmokeCalloutRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("21_smoke_callout")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 0.145, 0)
