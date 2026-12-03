@@ -52,6 +52,7 @@ const PROFILE_PATH := "user://chopping_block_profile.json"
 @onready var cleaver_rig: CleaverRig = $PSXViewportContainer/SubViewport/World/CleaverRig
 @onready var finger_jar: FingerJarRig = $PSXViewportContainer/SubViewport/World/FingerJarRig
 @onready var pot_tray: PotTrayRig = $PSXViewportContainer/SubViewport/World/PotTrayRig
+@onready var score_board: ScoreBoardRig = $PSXViewportContainer/SubViewport/World/ScoreBoardRig
 @onready var jewelry_box: JewelryBoxRig = $PSXViewportContainer/SubViewport/World/JewelryBoxRig
 @onready var diegetic_odds: DiegeticOddsRig = $PSXViewportContainer/SubViewport/World/DiegeticOddsRig
 @onready var table_ante_holder: Node3D = $PSXViewportContainer/SubViewport/World/TableAnteFingers
@@ -62,8 +63,9 @@ const PROFILE_PATH := "user://chopping_block_profile.json"
 @onready var round_label: Label = $HUD/TopBar/RoundLabel
 @onready var score_label: Label = $HUD/TopBar/ScoreLabel
 @onready var jar_label: Label = $HUD/TopBar/JarLabel
-@onready var center_callout: Label = $HUD/CenterOverlay/CalloutLabel
-@onready var sub_callout: Label = $HUD/CenterOverlay/SubCalloutLabel
+@onready var callout_strip: PanelContainer = $HUD/CenterOverlay/CalloutStrip
+@onready var center_callout: Label = $HUD/CenterOverlay/CalloutStrip/VBox/CalloutLabel
+@onready var sub_callout: Label = $HUD/CenterOverlay/CalloutStrip/VBox/SubCalloutLabel
 
 @onready var ring_pick_panel: HBoxContainer = $HUD/BottomBar/RingPickActions
 @onready var equip_ring_button: Button = $HUD/BottomBar/RingPickActions/EquipRingButton
@@ -554,8 +556,7 @@ func _enter_main_menu(instant: bool = false) -> void:
 	if dialogue_box != null:
 		dialogue_box.hide_dialogue()
 	_clear_tutorial_focus(false)
-	center_callout.text = ""
-	sub_callout.text = ""
+	_hide_callout()
 	hud_layer.visible = false
 	if dev_menu != null:
 		if dev_menu.is_menu_open():
@@ -570,6 +571,8 @@ func _enter_main_menu(instant: bool = false) -> void:
 	cleaver_rig.snap_to_rest()
 	finger_jar.visible = false
 	pot_tray.visible = false
+	if score_board != null:
+		score_board.visible = false
 	jewelry_box.visible = false
 	diegetic_odds.set_active(false, false)
 	table_ante_holder.visible = false
@@ -622,6 +625,8 @@ func _leave_main_menu_to_table() -> void:
 	cleaver_rig.snap_to_rest()
 	finger_jar.visible = true
 	pot_tray.visible = true
+	if score_board != null:
+		score_board.visible = true
 	jewelry_box.visible = true
 	diegetic_odds.set_probabilities(_enemy_probs)
 	diegetic_odds.set_active(_lucky_ring_equipped, false)
@@ -1009,8 +1014,7 @@ func _start_new_run(with_intro: bool = false) -> void:
 	if dialogue_box != null:
 		dialogue_box.hide_dialogue()
 	_clear_tutorial_focus(false)
-	center_callout.text = ""
-	sub_callout.text = ""
+	_hide_callout()
 
 	_clear_table_ante_meshes()
 	if _blood_splatter_holder != null:
@@ -1041,13 +1045,14 @@ func _enter_ring_pick() -> void:
 	_round_quota = _get_quota_for_round(1)
 	_player_score = 0
 	_enemy_score = 0
+	if score_board != null:
+		score_board.set_score(0, 0, _wins_needed, true)
 
 	if _intro_tutorial_active:
 		# Beat 1: Tilt softly toward the open Jewelry Box + warm gold backlight glow behind it
 		_phase = Phase.RESOLVING
 		_update_ui()
-		center_callout.text = ""
-		sub_callout.text = ""
+		_hide_callout()
 		jewelry_box.open_lid(0.46)
 		_set_tutorial_focus(
 			jewelry_box.global_position + Vector3(0.06, 0.11, -0.11),
@@ -1245,6 +1250,8 @@ func _setup_round(round_number: int) -> void:
 	_enemy_score = 0
 	_anted_this_round = 0
 	_round_cleared_flag = false
+	if score_board != null:
+		score_board.set_score(0, 0, _wins_needed, true)
 
 	# Roll a fresh Dealer strategy whenever entering a new round!
 	if _enemy_probs_round != _round_num:
@@ -1275,8 +1282,7 @@ func _setup_round(round_number: int) -> void:
 		_phase = Phase.RESOLVING
 		_save_run_state()
 		_update_ui()
-		center_callout.text = ""
-		sub_callout.text = ""
+		_hide_callout()
 		_set_tutorial_focus(
 			pot_tray.global_position + Vector3(0.05, 0.08, -0.11),
 			Color(1.0, 0.44, 0.24),
@@ -1456,8 +1462,7 @@ func _continue_player_ante_payment() -> void:
 
 	if _intro_tutorial_active:
 		# Beat 4: Tilt gently onto the loaded Pot Tray + warm gold glow behind it
-		center_callout.text = ""
-		sub_callout.text = ""
+		_hide_callout()
 		_set_tutorial_focus(
 			pot_tray.global_position + Vector3(-0.02, 0.07, -0.11),
 			Color(1.0, 0.78, 0.34),
@@ -1556,7 +1561,7 @@ func _on_confirm_player_chop() -> void:
 	var fname := _chop_candidates[_chop_selected_idx]
 	var chop_pt := player_left_hand.get_finger_chop_world_pos(fname)
 
-	_show_callout("CHOP!", fname.to_upper() + " INTO THE POT", Color(1.0, 0.24, 0.24), 0.78)
+	_show_callout("CHOP", _format_finger_label(fname) + " INTO THE POT", Color(0.92, 0.30, 0.26), 0.78)
 	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
 	audio.play_finger_chop()
 
@@ -1743,23 +1748,29 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 
 	if outcome == 1:
 		_player_score += 1
+		if score_board != null:
+			score_board.set_score(_player_score, _enemy_score, _wins_needed, false)
+		audio.play_peg_click()
 		player_right_hand.play_win_punch()
 		enemy_right_hand.play_hit_recoil()
 		camera_rig.add_trauma(0.45)
-		_show_callout("CLASH WON!", detail_str, Color(0.45, 0.98, 0.68), 0.95)
+		_show_callout("CLASH WON", detail_str, Color(0.95, 0.84, 0.48), 0.95)
 
 	elif outcome == -1:
 		_enemy_score += 1
+		if score_board != null:
+			score_board.set_score(_player_score, _enemy_score, _wins_needed, false)
+		audio.play_peg_click()
 		player_right_hand.play_hit_recoil()
 		enemy_right_hand.play_win_punch()
 		camera_rig.add_trauma(0.68)
-		_show_callout("CLASH LOST", detail_str, Color(1.0, 0.32, 0.36), 0.95)
+		_show_callout("CLASH LOST", detail_str, Color(0.92, 0.30, 0.26), 0.95)
 
 	else:
 		player_right_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
 		enemy_right_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
 		camera_rig.add_trauma(0.32)
-		_show_callout("TIE — BLOOD ESCALATION", detail_str + "  •  CHOP INTO THE POT", Color(1.0, 0.78, 0.38), 1.0)
+		_show_callout("TIE — BLOOD ESCALATION", detail_str + "  •  CHOP INTO THE POT", Color(0.96, 0.76, 0.38), 1.0)
 
 	_update_ui()
 	await get_tree().create_timer(0.85).timeout
@@ -1838,7 +1849,7 @@ func _on_confirm_tie_enemy_chop() -> void:
 	var fname := _chop_candidates[_chop_selected_idx]
 	var chop_pt := enemy_left_hand.get_finger_chop_world_pos(fname)
 
-	_show_callout("CHOP!", "DEALER'S " + fname.to_upper() + " INTO THE POT", Color(1.0, 0.82, 0.34), 0.80)
+	_show_callout("CHOP", "DEALER'S " + _format_finger_label(fname) + " INTO THE POT", Color(0.96, 0.80, 0.38), 0.80)
 	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
 	audio.play_finger_chop()
 
@@ -2010,7 +2021,7 @@ func _resolve_match_win() -> void:
 	if _jar_count >= _round_quota:
 		_round_cleared_flag = true
 		_rounds_cleared += 1
-		_show_callout("QUOTA CLEARED", "REATTACH LEFT HAND OR ADVANCE", Color(0.45, 0.98, 0.68), 1.6)
+		_show_callout("QUOTA CLEARED", "REATTACH LEFT HAND OR ADVANCE", Color(0.95, 0.84, 0.48), 1.6)
 	else:
 		_round_cleared_flag = false
 		_show_callout("NEED %d IN JAR" % _round_quota, "PLAY AGAIN TO CLEAR QUOTA", Color(1.0, 0.82, 0.42), 1.6)
@@ -2140,7 +2151,7 @@ func _on_reattach_pressed() -> void:
 		camera_rig.add_trauma(0.26)
 		lamp_rig.add_impulse(0.40)
 		_pulse_impact_light(Color(0.96, 0.45, 0.32), 0.90)
-		_show_callout("REATTACHED " + String(res["name"]).to_upper(), "LEFT HAND %d / 5" % player_left_hand.get_attached_count(), Color(0.98, 0.90, 0.68), 0.85)
+		_show_callout("REATTACHED " + _format_finger_label(String(res["name"])), "LEFT HAND %d / 5" % player_left_hand.get_attached_count(), Color(0.94, 0.86, 0.66), 0.85)
 	await get_tree().create_timer(0.20).timeout
 
 	# Return Right Hand home & keep Left Hand lifted cleanly for any additional reattaches
@@ -2182,25 +2193,30 @@ func _enter_game_over() -> void:
 	camera_rig.set_focus_look(Vector3(-7.0, 0.0, 0.0), 4.0)
 	_trigger_screen_flash(Color(0.85, 0.08, 0.10), 0.85)
 	_update_ui()
-	_show_callout("CHOPPED.", "ROUNDS CLEARED: %d   •   FINGERS WON: %d" % [_rounds_cleared, _total_fingers_won], Color(1.0, 0.28, 0.32), 0.0)
+	_show_callout("CHOPPED.", "ROUNDS CLEARED: %d   •   FINGERS WON: %d" % [_rounds_cleared, _total_fingers_won], Color(0.92, 0.28, 0.26), 0.0)
 
 
 # ---------------------------------------------------------------------------
 # Minimal HUD & Visual Feedback Helpers
 # ---------------------------------------------------------------------------
 
+func _format_finger_label(fname: String) -> String:
+	var up := fname.to_upper()
+	return "RING FINGER" if up == "RING" else up
+
+
 func _update_ui() -> void:
 	var bo_num := _wins_needed * 2 - 1
 	round_label.text = "ROUND %d  •  BO%d" % [_round_num, bo_num]
-	score_label.text = "YOU %s   VS   %s FOE" % [_format_pips(_player_score, _wins_needed), _format_pips(_enemy_score, _wins_needed)]
+	score_label.text = "YOU %d  —  %d FOE" % [_player_score, _enemy_score]
 
 	var quota_met := _jar_count >= _round_quota
 	var pot_now := pot_tray.get_finger_count() if pot_tray != null else 0
 	if pot_now > 0:
-		jar_label.text = "POT %d  •  JAR %d/%d  •  L-HAND %d/5" % [pot_now, _jar_count, _round_quota, player_left_hand.get_attached_count()]
+		jar_label.text = "POT %d  •  JAR %d/%d  •  HAND %d/5" % [pot_now, _jar_count, _round_quota, player_left_hand.get_attached_count()]
 	else:
-		jar_label.text = "JAR %d / %d  •  L-HAND %d/5" % [_jar_count, _round_quota, player_left_hand.get_attached_count()]
-	jar_label.modulate = Color(0.45, 0.98, 0.68) if quota_met else Color(0.96, 0.88, 0.72)
+		jar_label.text = "JAR %d / %d  •  HAND %d/5" % [_jar_count, _round_quota, player_left_hand.get_attached_count()]
+	jar_label.modulate = Color(0.95, 0.84, 0.48) if quota_met else Color(0.88, 0.80, 0.66)
 
 	ring_pick_panel.visible = (_phase == Phase.RING_PICK)
 	ante_panel.visible = (_phase == Phase.ANTE)
@@ -2218,15 +2234,16 @@ func _update_ui() -> void:
 		ante_jar_button.text = "[J] ANTE FROM JAR (%d)" % _jar_count
 
 	elif _phase == Phase.PLAYER_CHOP_SELECT and not _chop_candidates.is_empty():
-		var target_name := _chop_candidates[_chop_selected_idx].to_upper()
-		if target_name == "THUMB" and _lucky_ring_equipped:
+		var raw_name := _chop_candidates[_chop_selected_idx]
+		var target_label := _format_finger_label(raw_name)
+		if raw_name.to_upper() == "THUMB" and _lucky_ring_equipped:
 			chop_confirm_button.text = "[SPACE] CHOP THUMB (LOSES LUCKY RING!)"
 		else:
-			chop_confirm_button.text = "[SPACE] CHOP %s" % target_name
+			chop_confirm_button.text = "[SPACE] CHOP %s" % target_label
 
 	elif _phase == Phase.TIE_CHOP_ENEMY_SELECT and not _chop_candidates.is_empty():
-		var foe_target := _chop_candidates[_chop_selected_idx].to_upper()
-		chop_confirm_button.text = "[SPACE] CHOP DEALER'S %s INTO POT" % foe_target
+		var foe_label := _format_finger_label(_chop_candidates[_chop_selected_idx])
+		chop_confirm_button.text = "[SPACE] CHOP DEALER'S %s INTO POT" % foe_label
 
 	elif _phase == Phase.BETWEEN_ROUNDS:
 		var missing: int = player_left_hand.get_missing_count()
@@ -2243,35 +2260,38 @@ func _update_ui() -> void:
 			continue_button.text = "[SPACE] PLAY ROUND %d AGAIN" % _round_num
 
 
-func _format_pips(filled: int, total: int) -> String:
-	var s := ""
-	for i in range(total):
-		if i > 0:
-			s += " "
-		s += "[*]" if i < filled else "[ ]"
-	return s
+func _hide_callout() -> void:
+	if _callout_fade_tween != null and _callout_fade_tween.is_valid():
+		_callout_fade_tween.kill()
+	center_callout.text = ""
+	sub_callout.text = ""
+	if callout_strip != null:
+		callout_strip.visible = false
+		callout_strip.modulate.a = 0.0
 
 
 func _show_callout(title: String, subtitle: String, color: Color, hold_seconds: float) -> void:
 	if _callout_fade_tween != null and _callout_fade_tween.is_valid():
 		_callout_fade_tween.kill()
 
+	if title == "" and subtitle == "":
+		_hide_callout()
+		return
+
 	center_callout.text = title
 	center_callout.modulate = color
-	center_callout.modulate.a = 1.0
-	center_callout.pivot_offset = center_callout.size * 0.5
-	center_callout.scale = Vector2(1.14, 1.14)
-
 	sub_callout.text = subtitle
 	sub_callout.visible = (subtitle != "")
-	sub_callout.modulate = Color(0.92, 0.88, 0.82, 0.92)
+	sub_callout.modulate = Color(0.78, 0.72, 0.62, 0.92)
 
-	_callout_fade_tween = create_tween()
-	_callout_fade_tween.tween_property(center_callout, "scale", Vector2.ONE, 0.12).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	callout_strip.visible = true
+	callout_strip.modulate.a = 1.0
+
 	if hold_seconds > 0.0:
+		_callout_fade_tween = create_tween()
 		_callout_fade_tween.tween_interval(hold_seconds)
-		_callout_fade_tween.tween_property(center_callout, "modulate:a", 0.0, 0.25)
-		_callout_fade_tween.parallel().tween_property(sub_callout, "modulate:a", 0.0, 0.25)
+		_callout_fade_tween.tween_property(callout_strip, "modulate:a", 0.0, 0.24)
+		_callout_fade_tween.tween_callback(func(): callout_strip.visible = false)
 
 
 func _trigger_screen_flash(color: Color, amount: float) -> void:

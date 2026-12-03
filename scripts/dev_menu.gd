@@ -59,7 +59,7 @@ func toggle_menu() -> void:
 	if _drawer == null:
 		return
 	_drawer.visible = not _drawer.visible
-	_toggle_btn.text = "[F1 / ~] CLOSE DEV" if _drawer.visible else "[F1 / ~] DEV MENU"
+	_toggle_btn.text = "[F1] CLOSE" if _drawer.visible else "[F1] DEV"
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -99,19 +99,22 @@ func _capture_defaults() -> void:
 func _build_ui() -> void:
 	layer = 20
 
-	# Unobtrusive corner button (always clickable even on Mac keyboards without F1)
+	# Whisper-quiet corner toggle (always clickable even on Mac keyboards without F1)
 	_toggle_btn = Button.new()
-	_toggle_btn.text = "[F1 / ~] DEV MENU"
+	_toggle_btn.text = "[F1] DEV"
 	_toggle_btn.anchor_left = 1.0
 	_toggle_btn.anchor_top = 1.0
 	_toggle_btn.anchor_right = 1.0
 	_toggle_btn.anchor_bottom = 1.0
-	_toggle_btn.offset_left = -168.0
-	_toggle_btn.offset_top = -44.0
-	_toggle_btn.offset_right = -14.0
-	_toggle_btn.offset_bottom = -12.0
-	_toggle_btn.add_theme_font_size_override("font_size", 13)
-	_style_button(_toggle_btn, Color(0.08, 0.07, 0.07, 0.75), Color(0.42, 0.35, 0.28, 0.8))
+	_toggle_btn.offset_left = -92.0
+	_toggle_btn.offset_top = -32.0
+	_toggle_btn.offset_right = -12.0
+	_toggle_btn.offset_bottom = -10.0
+	_toggle_btn.add_theme_font_size_override("font_size", 11)
+	_toggle_btn.modulate = Color(1.0, 1.0, 1.0, 0.42)
+	_toggle_btn.mouse_entered.connect(func(): _toggle_btn.modulate.a = 0.92)
+	_toggle_btn.mouse_exited.connect(func(): _toggle_btn.modulate.a = 0.42)
+	_style_button(_toggle_btn, Color(0.03, 0.025, 0.025, 0.72), Color(0.32, 0.28, 0.24, 0.45))
 	_toggle_btn.pressed.connect(toggle_menu)
 	add_child(_toggle_btn)
 

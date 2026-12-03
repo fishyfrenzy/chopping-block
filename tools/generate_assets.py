@@ -643,16 +643,17 @@ def build_hand_modular(mirror_x: bool = False):
     m_palm = MeshData("Palm", material_index=0)
     add_sculpted_ps2_palm(m_palm, r_palm_top, r_palm_bot, r_palm_sides, mirror_x=mirror_x)
 
-    # Elongated low-poly forearm/wrist extending smoothly toward +Z (~2.3x longer, open end for shader fade-out)
+    # Elongated low-poly forearm/wrist tucked cleanly into palm Row 3 (~2.3x longer, open end for shader fade-out)
     wu0, wv0, wu1, wv1 = r_wrist[0]
     add_z_tube(
         m_palm,
         rings=[
             (0.320, 0.042, 0.029, 0.002),
             (0.255, 0.040, 0.027, 0.002),
-            (0.190, 0.037, 0.024, 0.001),
-            (0.120, 0.035, 0.021, 0.001),
-            (0.046, 0.036, 0.017, 0.001),
+            (0.190, 0.038, 0.024, 0.001),
+            (0.118, 0.0365, 0.0205, 0.001),
+            (0.054, 0.0368, 0.0182, 0.001),
+            (0.038, 0.0360, 0.0175, 0.001),
         ],
         sides=10,
         side_rect=(wu0, wv0, wu1, wv1 - 0.04),

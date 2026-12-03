@@ -1,4 +1,4 @@
-[gd_scene load_steps=28 format=3]
+[gd_scene load_steps=30 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Shader" path="res://shaders/psx_postprocess.gdshader" id="2_post"]
@@ -19,6 +19,7 @@
 [ext_resource type="PackedScene" path="res://scenes/diegetic_odds_rig.tscn" id="17_diegetic_odds"]
 [ext_resource type="Script" path="res://scripts/dialogue_box.gd" id="18_dialogue"]
 [ext_resource type="FontFile" path="res://assets/fonts/buckshot_mono.ttf" id="19_mono_font"]
+[ext_resource type="PackedScene" path="res://scenes/score_board_rig.tscn" id="20_score_board"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
 shader = ExtResource("2_post")
@@ -106,6 +107,13 @@ corner_radius_top_left = 2
 corner_radius_top_right = 2
 corner_radius_bottom_right = 2
 corner_radius_bottom_left = 2
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_callout_strip"]
+content_margin_left = 22.0
+content_margin_top = 8.0
+content_margin_right = 22.0
+content_margin_bottom = 8.0
+bg_color = Color(0.012, 0.01, 0.01, 0.86)
 
 [sub_resource type="Theme" id="Theme_minimal"]
 default_font = ExtResource("19_mono_font")
@@ -218,10 +226,13 @@ is_enemy = true
 transform = Transform3D(0.9205, 0.2202, -0.3227, -0.2334, 0.9724, 0, 0.3137, 0.0753, 0.9465, 0.29, 0.078, -0.02)
 
 [node name="FingerJarRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("11_jar")]
-transform = Transform3D(1.08, 0, 0, 0, 1.08, 0, 0, 0, 1.08, -0.46, 0.005, 0.03)
+transform = Transform3D(1.08, 0, 0, 0, 1.08, 0, 0, 0, 1.08, -0.495, 0.005, 0.115)
 
 [node name="PotTrayRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("15_pot_tray")]
 transform = Transform3D(0.9962, 0, 0.0872, 0, 1, 0, -0.0872, 0, 0.9962, -0.252, 0.005, 0.045)
+
+[node name="ScoreBoardRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("20_score_board")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.008, 0.005, -0.165)
 
 [node name="JewelryBoxRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("16_jewelry_box")]
 transform = Transform3D(0.8829, 0, -0.4695, 0, 1, 0, 0.4695, 0, 0.8829, 0.45, 0.005, 0.14)
@@ -250,9 +261,9 @@ omni_attenuation = 1.35
 anchors_preset = 10
 anchor_right = 1.0
 offset_left = 20.0
-offset_top = 14.0
+offset_top = 12.0
 offset_right = -20.0
-offset_bottom = 44.0
+offset_bottom = 36.0
 grow_horizontal = 2
 mouse_filter = 2
 theme = SubResource("Theme_minimal")
@@ -260,68 +271,74 @@ theme = SubResource("Theme_minimal")
 [node name="RoundLabel" type="Label" parent="HUD/TopBar"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.88, 0.82, 0.74, 0.92)
-theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.9)
-theme_override_constants/shadow_offset_x = 2
-theme_override_constants/shadow_offset_y = 2
-theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(0.84, 0.78, 0.68, 0.76)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.95)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 14
 text = "ROUND 1  •  BO3"
 
 [node name="ScoreLabel" type="Label" parent="HUD/TopBar"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.96, 0.92, 0.84, 1)
+theme_override_colors/font_color = Color(0.86, 0.80, 0.70, 0.72)
 theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.95)
-theme_override_constants/shadow_offset_x = 2
-theme_override_constants/shadow_offset_y = 2
-theme_override_font_sizes/font_size = 20
-text = "YOU [ ] [ ]   VS   [ ] [ ] FOE"
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 14
+text = "YOU 0  —  0 FOE"
 horizontal_alignment = 1
 
 [node name="JarLabel" type="Label" parent="HUD/TopBar"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.96, 0.88, 0.72, 1)
-theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.9)
-theme_override_constants/shadow_offset_x = 2
-theme_override_constants/shadow_offset_y = 2
-theme_override_font_sizes/font_size = 18
-text = "JAR 0 / 3  •  L-HAND 5/5"
+theme_override_colors/font_color = Color(0.88, 0.80, 0.66, 0.82)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.95)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 14
+text = "JAR 0 / 2  •  HAND 5/5"
 horizontal_alignment = 2
 
-[node name="CenterOverlay" type="VBoxContainer" parent="HUD"]
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -360.0
-offset_top = -22.0
-offset_right = 360.0
-offset_bottom = 58.0
+[node name="CenterOverlay" type="CenterContainer" parent="HUD"]
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 46.0
+offset_bottom = 112.0
 grow_horizontal = 2
-grow_vertical = 2
 mouse_filter = 2
+theme = SubResource("Theme_minimal")
+
+[node name="CalloutStrip" type="PanelContainer" parent="HUD/CenterOverlay"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_callout_strip")
+
+[node name="VBox" type="VBoxContainer" parent="HUD/CenterOverlay/CalloutStrip"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
 alignment = 1
 
-[node name="CalloutLabel" type="Label" parent="HUD/CenterOverlay"]
+[node name="CalloutLabel" type="Label" parent="HUD/CenterOverlay/CalloutStrip/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.96, 0.9, 0.78, 1)
-theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.95)
-theme_override_constants/shadow_offset_x = 3
-theme_override_constants/shadow_offset_y = 3
-theme_override_font_sizes/font_size = 40
-text = "ROUND 1"
-horizontal_alignment = 1
-
-[node name="SubCalloutLabel" type="Label" parent="HUD/CenterOverlay"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.88, 0.84, 0.78, 0.92)
-theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.95)
+theme_override_colors/font_color = Color(0.93, 0.88, 0.78, 1)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.98)
 theme_override_constants/shadow_offset_x = 2
 theme_override_constants/shadow_offset_y = 2
-theme_override_font_sizes/font_size = 17
-text = "BEST OF 3  •  ANTE 1  •  QUOTA 3"
+theme_override_font_sizes/font_size = 20
+text = ""
+horizontal_alignment = 1
+
+[node name="SubCalloutLabel" type="Label" parent="HUD/CenterOverlay/CalloutStrip/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.76, 0.70, 0.60, 0.90)
+theme_override_colors/font_shadow_color = Color(0, 0, 0, 0.98)
+theme_override_constants/shadow_offset_x = 1
+theme_override_constants/shadow_offset_y = 1
+theme_override_font_sizes/font_size = 12
+text = ""
 horizontal_alignment = 1
 
 [node name="BottomBar" type="CenterContainer" parent="HUD"]

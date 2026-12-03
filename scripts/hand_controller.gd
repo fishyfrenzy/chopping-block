@@ -92,9 +92,11 @@ func _ready() -> void:
 		0.0,
 		fallback_key
 	)
+	var fade_start := 0.130 if is_enemy else 0.148
+	var fade_end := 0.255 if is_enemy else 0.312
 	for sm in _all_materials:
-		sm.set_shader_parameter("z_fade_start", 0.145)
-		sm.set_shader_parameter("z_fade_end", 0.312)
+		sm.set_shader_parameter("z_fade_start", fade_start)
+		sm.set_shader_parameter("z_fade_end", fade_end)
 
 	for fname in FINGER_ORDER:
 		var fnode := model_root.find_child("Finger_" + fname, true, false) as Node3D

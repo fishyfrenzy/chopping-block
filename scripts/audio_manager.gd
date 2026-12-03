@@ -42,6 +42,7 @@ var ambience_volume_db: float = -10.0
 var sfx_trim_db: float = -4.5
 
 var _ambience_player: AudioStreamPlayer
+var _bulb_hum_player: AudioStreamPlayer
 var _windup_player: AudioStreamPlayer
 var _rps_beat_player: AudioStreamPlayer
 var _sfx_pool: Array[AudioStreamPlayer] = []
@@ -52,12 +53,14 @@ var _muted: bool = false
 var _windup_active: bool = false
 var _duck_tween: Tween = null
 var _dialogue_blip_stream: AudioStreamWAV = null
+var _bulb_hum_stream: AudioStreamWAV = null
 
 
 func _ready() -> void:
 	# Keep audio fades & watchdogs immune to hit-stop time_scale changes
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_dialogue_blip_stream()
+	_build_bulb_hum_stream()
 
 	_ambience_player = AudioStreamPlayer.new()
 	var amb_stream: AudioStream = AMBIENCE_STREAM
@@ -67,6 +70,11 @@ func _ready() -> void:
 	_ambience_player.volume_db = ambience_volume_db
 	_ambience_player.finished.connect(_on_ambience_finished)
 	add_child(_ambience_player)
+
+	_bulb_hum_player = AudioStreamPlayer.new()
+	_bulb_hum_player.stream = _bulb_hum_stream
+	_bulb_hum_player.volume_db = -26.5
+	add_child(_bulb_hum_player)
 
 	_windup_player = AudioStreamPlayer.new()
 	_windup_player.stream = CHOP_WINDUP_STREAM
@@ -99,6 +107,8 @@ func _on_windup_finished() -> void:
 func start_ambience() -> void:
 	if not _ambience_player.playing:
 		_ambience_player.play()
+	if _bulb_hum_player != null and not _bulb_hum_player.playing:
+		_bulb_hum_player.play()
 
 
 func set_ambience_volume(db: float) -> void:
@@ -256,3 +266,33 @@ func play_dialogue_blip() -> void:
 	if _dialogue_blip_stream == null:
 		return
 	_play_one_shot(_dialogue_blip_stream, -12.5 + sfx_trim_db, randf_range(0.88, 1.08), 0.0)
+
+
+func play_peg_click() -> void:
+	_play_one_shot(SELECT_STREAMS[2], -6.5 + sfx_trim_db, randf_range(1.18, 1.34), 0.0)
+	_play_one_shot(SELECT_STREAMS[4], -7.5 + sfx_trim_db, randf_range(0.95, 1.08), 0.0)
+
+
+func _build_bulb_hum_stream() -> void:
+	# 1.0 second exact-integer-cycle 60Hz + 120Hz + subtle filament buzz seamless loop
+	var sample_rate := 22050
+	var count := sample_rate
+	var bytes := PackedByteArray()
+	bytes.resize(count * 2)
+	for i in range(count):
+		var t := float(i) / float(sample_rate)
+		var hum := sin(TAU * 60.0 * t) * 0.42 + sin(TAU * 120.0 * t) * 0.28 + sin(TAU * 180.0 * t) * 0.10
+		var air := sin(TAU * 2.0 * t) * 0.06
+		var raw := (hum + air + randf_range(-0.04, 0.04)) * 0.55
+		var s16 := clampi(int(raw * 24000.0), -32767, 32767)
+		bytes[i * 2] = s16 & 0xFF
+		bytes[i * 2 + 1] = (s16 >> 8) & 0xFF
+	var wav := AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = sample_rate
+	wav.stereo = false
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = count
+	wav.data = bytes
+	_bulb_hum_stream = wav
