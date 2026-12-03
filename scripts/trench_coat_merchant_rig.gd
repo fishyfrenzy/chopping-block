@@ -10,7 +10,7 @@ extends Node3D
 const MONO_FONT := preload("res://assets/fonts/buckshot_mono.ttf")
 
 # Positioned cleanly BEHIND desk back edge (z = -0.48) and elevated so lower hem never touches desk!
-const CENTER_POS := Vector3(0.03, 0.04, -0.57)
+const CENTER_POS := Vector3(0.03, 0.058, -0.58)
 const OPEN_FLAP_DEG := 100.0
 
 # Exact UV atlas rectangles matching assets/uv_templates/trench_coat_merchant_uv_template.png
@@ -363,24 +363,24 @@ func _build_articulated_coat_flap(
 		dig.material_override = skin_mat
 		upper_piv.add_child(dig)
 
-	# TIER 2: Mid-Waist Cloth Panel (hinged softly below upper chest; trails with cloth inertia!)
+	# TIER 2: Mid-Waist Cloth Panel (overlaps upper chest slightly so seam stays seamless while billowing)
 	var mid_piv := Node3D.new()
-	mid_piv.position = Vector3(0.0, -0.132, 0.0)
+	mid_piv.position = Vector3(0.0, -0.124, 0.0)
 	upper_piv.add_child(mid_piv)
 
 	var mid_outer := MeshInstance3D.new()
 	var mom := BoxMesh.new()
-	mom.size = Vector3(0.210, 0.115, 0.013)
+	mom.size = Vector3(0.208, 0.115, 0.013)
 	mid_outer.mesh = mom
-	mid_outer.position = Vector3(inward * 0.104, -0.056, 0.006)
+	mid_outer.position = Vector3(inward * 0.103, -0.056, 0.006)
 	mid_outer.material_override = outer_mat
 	mid_piv.add_child(mid_outer)
 
 	var mid_inner := MeshInstance3D.new()
 	var mim := BoxMesh.new()
-	mim.size = Vector3(0.200, 0.110, 0.005)
+	mim.size = Vector3(0.198, 0.112, 0.005)
 	mid_inner.mesh = mim
-	mid_inner.position = Vector3(inward * 0.104, -0.056, -0.002)
+	mid_inner.position = Vector3(inward * 0.103, -0.056, -0.002)
 	mid_inner.material_override = lining_mat
 	mid_piv.add_child(mid_inner)
 
@@ -390,9 +390,9 @@ func _build_articulated_coat_flap(
 	mid_piv.add_child(belt_pivot)
 	var belt := MeshInstance3D.new()
 	var blm := BoxMesh.new()
-	blm.size = Vector3(0.030, 0.125, 0.010)
+	blm.size = Vector3(0.030, 0.120, 0.010)
 	belt.mesh = blm
-	belt.position = Vector3(0.0, -0.062, 0.0)
+	belt.position = Vector3(0.0, -0.060, 0.0)
 	belt.material_override = lapel_mat
 	belt_pivot.add_child(belt)
 	if side < 0.0:
@@ -425,24 +425,24 @@ func _build_articulated_coat_flap(
 	else:
 		_right_pocket_node = pocket_root
 
-	# TIER 3: Soft Lower Flared Hem Skirt (hinged below waist; flares cleanly & stays above desk!)
+	# TIER 3: Soft Lower Flared Hem Skirt (overlaps waist seam cleanly & stays well above desk!)
 	var hem_piv := Node3D.new()
-	hem_piv.position = Vector3(0.0, -0.112, 0.0)
+	hem_piv.position = Vector3(0.0, -0.104, 0.0)
 	mid_piv.add_child(hem_piv)
 
 	var hem_outer := MeshInstance3D.new()
 	var hom := BoxMesh.new()
-	hom.size = Vector3(0.216, 0.082, 0.011)
+	hom.size = Vector3(0.210, 0.068, 0.011)
 	hem_outer.mesh = hom
-	hem_outer.position = Vector3(inward * 0.107, -0.040, 0.005)
+	hem_outer.position = Vector3(inward * 0.104, -0.033, 0.005)
 	hem_outer.material_override = outer_mat
 	hem_piv.add_child(hem_outer)
 
 	var hem_inner := MeshInstance3D.new()
 	var him := BoxMesh.new()
-	him.size = Vector3(0.206, 0.078, 0.004)
+	him.size = Vector3(0.200, 0.066, 0.004)
 	hem_inner.mesh = him
-	hem_inner.position = Vector3(inward * 0.107, -0.040, -0.002)
+	hem_inner.position = Vector3(inward * 0.104, -0.033, -0.002)
 	hem_inner.material_override = lining_mat
 	hem_piv.add_child(hem_inner)
 
@@ -805,16 +805,16 @@ func _process(delta: float) -> void:
 	_left_hem_lag = lerpf(_left_hem_lag, _left_mid_lag * 1.35, k_hem)
 	_right_hem_lag = lerpf(_right_hem_lag, _right_mid_lag * 1.35, k_hem)
 
-	# Continuous soft multi-tier cloth drape wave (waist bends slightly, lower hem ripples & flares!)
-	var open_flare := deg_to_rad(8.0) if _coat_open else deg_to_rad(2.5)
-	var walk_trail := clampf(absf(walk_vel) * 0.14, 0.0, 0.24)
+	# Continuous soft multi-tier cloth drape wave (waist bends slightly, lower hem ripples smoothly without stair-stepping)
+	var open_flare := deg_to_rad(2.2) if _coat_open else deg_to_rad(1.2)
+	var walk_trail := clampf(absf(walk_vel) * 0.14, 0.0, 0.22)
 	var wave_mid := sin(_time * 2.1) * deg_to_rad(2.2 + _open_swing_energy * 8.5)
-	var wave_hem := sin(_time * 2.1 - 0.85) * deg_to_rad(4.2 + _open_swing_energy * 14.0)
+	var wave_hem := sin(_time * 2.1 - 0.85) * deg_to_rad(4.0 + _open_swing_energy * 13.0)
 
-	_left_mid_flap.rotation = Vector3(open_flare * 0.45 + walk_trail * 0.5, _left_mid_lag + wave_mid, deg_to_rad(-2.5) - wave_mid * 0.4)
-	_left_hem_flap.rotation = Vector3(open_flare + walk_trail, _left_hem_lag + wave_hem, deg_to_rad(-4.0) - wave_hem * 0.6)
-	_right_mid_flap.rotation = Vector3(open_flare * 0.45 + walk_trail * 0.5, _right_mid_lag - wave_mid, deg_to_rad(2.5) + wave_mid * 0.4)
-	_right_hem_flap.rotation = Vector3(open_flare + walk_trail, _right_hem_lag - wave_hem, deg_to_rad(4.0) + wave_hem * 0.6)
+	_left_mid_flap.rotation = Vector3(open_flare * 0.45 + walk_trail * 0.45, _left_mid_lag + wave_mid, 0.0)
+	_left_hem_flap.rotation = Vector3(open_flare + walk_trail * 0.85, _left_hem_lag + wave_hem, 0.0)
+	_right_mid_flap.rotation = Vector3(open_flare * 0.45 + walk_trail * 0.45, _right_mid_lag - wave_mid, 0.0)
+	_right_hem_flap.rotation = Vector3(open_flare + walk_trail * 0.85, _right_hem_lag - wave_hem, 0.0)
 
 	if not _is_walking and _coat_open:
 		_body_pivot.position.y = sin(_time * 1.55) * 0.006
