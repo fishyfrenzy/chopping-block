@@ -50,6 +50,9 @@ var _current_pose: Pose = Pose.IDLE
 
 var _highlighted_finger: String = ""
 var _highlight_color: Color = Color(1.0, 0.85, 0.35)
+var _highlight_soft_mode: bool = false
+var _ambient_glow_active: bool = false
+var _ambient_glow_color: Color = Color(1.0, 0.78, 0.38)
 var _menu_selected_finger: String = ""
 var _menu_finger_impulse: Dictionary = {}
 
@@ -248,12 +251,15 @@ func set_pose(pose: Pose) -> void:
 			_target_model_rot = Vector3(deg_to_rad(24.0), deg_to_rad(8.0 * side_sign), deg_to_rad(8.0 * side_sign))
 
 
-func highlight_finger(fname: String, color: Color) -> void:
+func highlight_finger(fname: String, color: Color, soft_glow_only: bool = false) -> void:
+	if _highlighted_finger == fname and _highlight_soft_mode == soft_glow_only and _highlight_color.is_equal_approx(color):
+		return
 	clear_finger_highlight()
 	if not _attached.get(fname, false):
 		return
 	_highlighted_finger = fname
 	_highlight_color = color
+	_highlight_soft_mode = soft_glow_only
 
 
 func clear_finger_highlight() -> void:
@@ -261,6 +267,16 @@ func clear_finger_highlight() -> void:
 		var mats: Array = _finger_materials.get(_highlighted_finger, [])
 		PSXMaterialHelper.set_flash(mats, Color.WHITE, 0.0)
 	_highlighted_finger = ""
+	_highlight_soft_mode = false
+
+
+func set_ambient_hand_glow(active: bool, color: Color = Color(1.0, 0.78, 0.38)) -> void:
+	if _ambient_glow_active == active and _ambient_glow_color.is_equal_approx(color):
+		return
+	_ambient_glow_active = active
+	_ambient_glow_color = color
+	if not active and _flash_amount <= 0.001:
+		PSXMaterialHelper.set_flash(_all_materials, Color.WHITE, 0.0)
 
 
 func get_attached_fingers_screen_order() -> Array[String]:
@@ -672,14 +688,17 @@ func _process(delta: float) -> void:
 		var new_pos := global_position.lerp(_target_world_pos, wt)
 		global_transform = Transform3D(blended_basis.scaled(_base_scale), new_pos)
 
-	# Decay full-hand impact flash
+	# Decay full-hand impact flash, or apply subtle ambient next-step glow when idle
 	if _flash_amount > 0.001:
 		_flash_amount = maxf(_flash_amount - delta * 4.5, 0.0)
 		PSXMaterialHelper.set_flash(_all_materials, _flash_color, _flash_amount)
+	elif _ambient_glow_active and _highlighted_finger == "":
+		var amb_pulse := 0.09 + 0.09 * (0.5 + 0.5 * sin(_time * 3.4))
+		PSXMaterialHelper.set_flash(_all_materials, _ambient_glow_color, amb_pulse)
 
-	# Pulsing highlight glow on targeted finger during chop selection!
+	# Pulsing highlight glow on targeted finger (chop selection or soft ring-socket glow!)
 	if _highlighted_finger != "" and _flash_amount <= 0.05:
-		var pulse := 0.36 + 0.28 * (0.5 + 0.5 * sin(_time * 10.0))
+		var pulse := (0.24 + 0.18 * (0.5 + 0.5 * sin(_time * 4.8))) if _highlight_soft_mode else (0.36 + 0.28 * (0.5 + 0.5 * sin(_time * 10.0)))
 		var fmats: Array = _finger_materials.get(_highlighted_finger, [])
 		PSXMaterialHelper.set_flash(fmats, _highlight_color, pulse)
 
@@ -778,7 +797,7 @@ func _process(delta: float) -> void:
 			continue
 
 		var angles := _get_finger_target_angles(fname)
-		var is_hl := (fname == _highlighted_finger)
+		var is_hl := (fname == _highlighted_finger) and not _highlight_soft_mode
 		var lift_deg := (8.0 + 3.2 * sin(_time * 11.5)) if is_hl else 0.0
 
 		var finger_idle_px := 0.0

@@ -19,12 +19,83 @@ var origin_source: String = "desk"
 var spawn_time: float = 0.0
 
 var _materials: Array[ShaderMaterial] = []
-var _hover_flash: float = 0.0
+var _hover_active: bool = false
+var _hover_color: Color = Color(1.0, 0.88, 0.50)
+var _next_step_active: bool = false
+var _next_step_color: Color = Color(1.0, 0.82, 0.42)
+var _glow_time: float = 0.0
+var _glow_aura: MeshInstance3D = null
+var _glow_aura_mat: StandardMaterial3D = null
+
+static var _shared_soft_glow_tex: ImageTexture = null
 
 
 func _ready() -> void:
 	continuous_cd = true
 	spawn_time = Time.get_ticks_msec() * 0.001
+	_build_soft_glow_aura()
+
+
+static func get_shared_soft_glow_texture() -> ImageTexture:
+	if _shared_soft_glow_tex == null:
+		var sz := 64
+		var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+		var half := float(sz - 1) * 0.5
+		for y in range(sz):
+			for x in range(sz):
+				var dx := (float(x) - half) / half
+				var dy := (float(y) - half) / half
+				var r := sqrt(dx * dx + dy * dy)
+				var falloff := pow(clampf(1.0 - r, 0.0, 1.0), 2.4)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, falloff))
+		_shared_soft_glow_tex = ImageTexture.create_from_image(img)
+	return _shared_soft_glow_tex
+
+
+func _build_soft_glow_aura() -> void:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.115, 0.115)
+	_glow_aura_mat = StandardMaterial3D.new()
+	_glow_aura_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_glow_aura_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_glow_aura_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_glow_aura_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	_glow_aura_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	_glow_aura_mat.no_depth_test = false
+	_glow_aura_mat.albedo_texture = get_shared_soft_glow_texture()
+	_glow_aura_mat.albedo_color = Color(1.0, 0.84, 0.44, 0.0)
+
+	_glow_aura = MeshInstance3D.new()
+	_glow_aura.name = "SoftGlowAura"
+	_glow_aura.mesh = quad
+	_glow_aura.material_override = _glow_aura_mat
+	_glow_aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_glow_aura.visible = false
+	add_child(_glow_aura)
+
+
+func _process(delta: float) -> void:
+	_glow_time += delta
+	var want_next := _next_step_active and not registered_ante and not in_jar and not is_grabbed
+	var pulse := 0.5 + 0.5 * sin(_glow_time * 3.8)
+
+	if not _materials.is_empty():
+		if _hover_active:
+			PSXMaterialHelper.set_flash(_materials, _hover_color, 0.34 + pulse * 0.08)
+		elif want_next:
+			PSXMaterialHelper.set_flash(_materials, _next_step_color, 0.14 + pulse * 0.14)
+		else:
+			PSXMaterialHelper.set_flash(_materials, Color.WHITE, 0.0)
+
+	if _glow_aura != null and _glow_aura_mat != null:
+		var show_aura := (_hover_active and not is_grabbed) or want_next
+		_glow_aura.visible = show_aura
+		if show_aura:
+			var col := _hover_color if _hover_active else _next_step_color
+			var alpha := (0.44 + pulse * 0.12) if _hover_active else (0.24 + pulse * 0.14)
+			var sc := (1.14 + pulse * 0.08) if _hover_active else (0.94 + pulse * 0.10)
+			_glow_aura.scale = Vector3.ONE * sc
+			_glow_aura_mat.albedo_color = Color(col.r, col.g, col.b, alpha)
 
 
 func configure_desk_physics(bounce_val: float = 0.16, friction_val: float = 0.64) -> void:
@@ -64,9 +135,14 @@ func cache_psx_materials(mats: Array[ShaderMaterial]) -> void:
 
 
 func set_hover_highlight(active: bool, col: Color = Color(1.0, 0.86, 0.46)) -> void:
-	var amt := 0.34 if active else 0.0
-	if absf(amt - _hover_flash) < 0.01:
-		return
-	_hover_flash = amt
-	if not _materials.is_empty():
-		PSXMaterialHelper.set_flash(_materials, col, amt)
+	_hover_active = active
+	_hover_color = col
+	if not active and not _next_step_active and not _materials.is_empty():
+		PSXMaterialHelper.set_flash(_materials, Color.WHITE, 0.0)
+
+
+func set_next_step_glow(active: bool, col: Color = Color(1.0, 0.82, 0.42)) -> void:
+	_next_step_active = active
+	_next_step_color = col
+	if not active and not _hover_active and not _materials.is_empty():
+		PSXMaterialHelper.set_flash(_materials, Color.WHITE, 0.0)

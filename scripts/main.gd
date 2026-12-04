@@ -181,6 +181,7 @@ func _ready() -> void:
 	mouse_rps.setup(player_right_hand, enemy_right_hand, camera_rig, lamp_rig)
 	mouse_rps.pump_beat_hit.connect(_on_mouse_rps_pump_beat)
 	mouse_rps.slow_mo_entered.connect(_on_mouse_rps_slow_mo)
+	mouse_rps.choice_hovered.connect(_on_mouse_rps_choice_hovered)
 	mouse_rps.throw_slammed.connect(_on_mouse_rps_slammed)
 
 	finger_grabber.setup(
@@ -192,6 +193,7 @@ func _ready() -> void:
 		jewelry_box,
 		func(): return _jar_count
 	)
+	finger_grabber.prop_picked_up.connect(_on_grabber_prop_picked_up)
 	finger_grabber.finger_plucked_from_jar.connect(_on_grabber_finger_plucked_from_jar)
 	finger_grabber.ring_plucked_from_box.connect(_on_grabber_ring_plucked_from_box)
 	finger_grabber.finger_snapped_to_stump.connect(_on_grabber_finger_snapped_to_stump)
@@ -531,6 +533,8 @@ func _sync_tactile_controllers() -> void:
 		finger_grabber.stump_snap_enabled = (_phase == Phase.BETWEEN_ROUNDS or _phase == Phase.ANTE)
 		if not allow_grab:
 			finger_grabber.release_without_throw()
+			if player_left_hand != null:
+				player_left_hand.set_ambient_hand_glow(false)
 			if pot_tray != null:
 				pot_tray.set_ante_highlight(false, false)
 			if finger_jar != null:
@@ -563,11 +567,16 @@ func _unhandled_input(event: InputEvent) -> void:
 					main_menu.activate_from_hand_click(clicked if clicked >= 0 else main_menu.get_selected_index())
 			return
 
-	# 100% Mouse-Driven RPS Throw (3 Pumps -> Slow-Mo Aim -> Whip Slam)
+	# 100% Mouse-Driven RPS Throw (3 Pumps -> Slow-Mo Aim -> Whip Slam OR Click in Screen Third!)
 	if _phase == Phase.CHOOSE and not dev_menu.is_menu_open():
 		if event is InputEventMouseMotion:
 			mouse_rps.handle_mouse_motion(event as InputEventMouseMotion)
 			return
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
+				if mouse_rps.handle_mouse_click(mb.position):
+					return
 
 	# Physical Mouse Grab-and-Drag (Loose Fingers, Jar Pluck, Lucky Ring, Ante Plate, Magnetic Stump Snap!)
 	if finger_grabber != null and finger_grabber.enabled and not dev_menu.is_menu_open():
@@ -618,6 +627,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if hovered >= 0 and hovered != _chop_selected_idx:
 				_chop_selected_idx = hovered
 				_apply_chop_highlight()
+				audio.play_finger_select_tick()
 				_update_ui()
 			return
 		if event is InputEventMouseButton:
@@ -628,6 +638,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					if clicked != _chop_selected_idx:
 						_chop_selected_idx = clicked
 						_apply_chop_highlight()
+						audio.play_finger_select_tick()
 						_update_ui()
 					_on_confirm_active_chop()
 			return
@@ -720,6 +731,7 @@ func _enter_main_menu(instant: bool = false) -> void:
 	player_left_hand.visible = true
 	player_left_hand.detach_from_socket()
 	player_left_hand.clear_finger_highlight()
+	player_left_hand.set_ambient_hand_glow(false)
 	var menu_hand_pos := Vector3(0.088, 0.048, 0.055)
 	var menu_hand_rot := Vector3(0.0, deg_to_rad(8.0), 0.0)
 	if instant:
@@ -1699,6 +1711,7 @@ func _cycle_chop_selection(dir: int) -> void:
 		return
 	_chop_selected_idx = new_idx
 	_apply_chop_highlight()
+	audio.play_finger_select_tick()
 	_update_ui()
 
 
@@ -1732,6 +1745,7 @@ func _on_confirm_player_chop() -> void:
 
 	_show_callout("CHOP", _format_finger_label(fname) + " SEVERED", Color(0.92, 0.30, 0.26), 0.78)
 	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
+	audio.play_finger_chop()
 
 	var res: Dictionary = player_left_hand.sever_specific_finger(fname)
 	var sever_pos: Vector3 = res.get("world_pos", chop_pt)
@@ -1758,12 +1772,15 @@ func _on_confirm_player_chop() -> void:
 	_trigger_screen_flash(Color(0.95, 0.12, 0.12), 0.72)
 	await _do_hit_stop(0.075)
 
-	# Spawn the freshly chopped finger as a REAL RigidBody3D hopping & tumbling onto the Chopping Block!
-	var pop_vel := Vector3(randf_range(-0.04, 0.04), 0.13, randf_range(-0.05, 0.02))
-	var pop_ang := Vector3(randf_range(-2.6, 2.6), randf_range(-3.0, 3.0), randf_range(-2.6, 2.6))
-	finger_grabber.spawn_loose_finger(sever_pos + Vector3(0.0, 0.022, -0.01), pop_vel, pop_ang, "chop")
+	# Spawn the freshly chopped finger cleanly ABOVE the blood splatter on the Chopping Block!
+	var pop_vel := Vector3(randf_range(-0.016, 0.016), 0.085, randf_range(-0.016, 0.010))
+	var pop_ang := Vector3(randf_range(-1.1, 1.1), randf_range(-1.4, 1.4), randf_range(-1.1, 1.1))
+	var spawn_x := clampf(sever_pos.x, -0.05, 0.12)
+	var spawn_z := clampf(sever_pos.z - 0.01, -0.04, 0.08)
+	var spawn_pos := Vector3(spawn_x, maxf(sever_pos.y, 0.052) + 0.014, spawn_z)
+	finger_grabber.spawn_loose_finger(spawn_pos, pop_vel, pop_ang, "chop")
 
-	# Pull hand & cleaver cleanly back so the player can grab the loose finger and drop it into the Pot Tray!
+	# Pull hand & cleaver cleanly back so the player can grab the glowing loose finger and drop it into the Pot Tray!
 	player_right_hand.detach_from_socket()
 	player_right_hand.return_to_home()
 	player_right_hand.set_pose(HandController.Pose.IDLE)
@@ -1784,8 +1801,10 @@ func _spawn_table_ante_finger(from_world: Vector3, _slot_index: int, _total_slot
 	pot_tray.add_finger_from_world(from_world)
 
 
-func _play_delayed_tray_thud(_delay_sec: float) -> void:
-	pass
+func _play_delayed_tray_thud(delay_sec: float) -> void:
+	await get_tree().create_timer(delay_sec).timeout
+	if is_inside_tree():
+		audio.play_finger_select_tick()
 
 
 func _clear_table_ante_meshes() -> void:
@@ -1882,12 +1901,17 @@ func _play_enemy_self_chop() -> void:
 # ---------------------------------------------------------------------------
 
 func _on_mouse_rps_pump_beat(beat_index: int, _beat_word: String) -> void:
-	# Purely visual/physical beat impact pulse on desk tap (no SFX!)
+	audio.play_rps_beat(beat_index)
 	_pulse_impact_light(Color(1.0, 0.84, 0.52), 0.75 + float(beat_index) * 0.35)
 
 
 func _on_mouse_rps_slow_mo() -> void:
+	audio.play_coat_rustle()
 	_pulse_impact_light(Color(0.92, 0.88, 0.74), 1.45)
+
+
+func _on_mouse_rps_choice_hovered(_choice_index: int) -> void:
+	audio.play_dialogue_blip()
 
 
 func _on_mouse_rps_slammed(choice_index: int, slam_intensity: float) -> void:
@@ -1912,6 +1936,7 @@ func _on_mouse_rps_slammed(choice_index: int, slam_intensity: float) -> void:
 	lamp_rig.add_impulse(slam_lamp)
 
 	var outcome := _evaluate_rps(player_choice, enemy_choice)
+	audio.play_rps_finale(outcome)
 	if outcome == 1:
 		_pulse_impact_light(Color(1.0, 0.86, 0.42), 4.2 * slam_light_scale)
 		_trigger_screen_flash(Color(1.0, 0.84, 0.40), clampf(0.32 + slam_intensity * 0.24, 0.0, 0.75))
@@ -1928,6 +1953,7 @@ func _on_mouse_rps_slammed(choice_index: int, slam_intensity: float) -> void:
 		_player_score += 1
 		if flap_board != null:
 			flap_board.set_score(_player_score, _enemy_score, false)
+			audio.play_flap_flip()
 		player_right_hand.play_win_punch()
 		enemy_right_hand.play_hit_recoil()
 		camera_rig.add_trauma(0.28 + slam_intensity * 0.25)
@@ -1938,6 +1964,7 @@ func _on_mouse_rps_slammed(choice_index: int, slam_intensity: float) -> void:
 		_enemy_score += 1
 		if flap_board != null:
 			flap_board.set_score(_player_score, _enemy_score, false)
+			audio.play_flap_flip()
 		player_right_hand.play_hit_recoil()
 		enemy_right_hand.play_win_punch()
 		camera_rig.add_trauma(0.44 + slam_intensity * 0.30)
@@ -1963,10 +1990,15 @@ func _on_mouse_rps_slammed(choice_index: int, slam_intensity: float) -> void:
 # Tactile Physics Grabber Callbacks (Jar Pluck, Ante Drop, Magnetic Stump/Ring Snap, Roll-Off Loss)
 # ---------------------------------------------------------------------------
 
+func _on_grabber_prop_picked_up(_prop: GrabbableProp) -> void:
+	audio.play_finger_select_tick()
+
+
 func _on_grabber_finger_plucked_from_jar(_prop: GrabbableProp) -> void:
 	if _jar_count > 0:
 		_jar_count -= 1
 		finger_jar.pop_one_finger_instant()
+	audio.play_jar_drop()
 	if _intro_tutorial_active and _phase == Phase.ANTE:
 		dialogue_box.hide_dialogue()
 		_clear_tutorial_focus(false)
@@ -1974,6 +2006,7 @@ func _on_grabber_finger_plucked_from_jar(_prop: GrabbableProp) -> void:
 
 
 func _on_grabber_ring_plucked_from_box(_prop: GrabbableProp) -> void:
+	audio.play_jar_drop()
 	if _intro_tutorial_active and _phase == Phase.RING_PICK:
 		dialogue_box.hide_dialogue()
 		_clear_tutorial_focus(false)
@@ -1986,6 +2019,7 @@ func _on_grabber_ring_plucked_from_box(_prop: GrabbableProp) -> void:
 func _on_grabber_finger_snapped_to_stump(_prop: GrabbableProp, finger_name: String) -> void:
 	var res: Dictionary = player_left_hand.reattach_specific_finger(finger_name)
 	if res.get("reattached", false):
+		audio.play_finger_reattach()
 		camera_rig.add_trauma(0.24)
 		lamp_rig.add_impulse(0.36)
 		_pulse_impact_light(Color(0.96, 0.45, 0.32), 0.95)
@@ -2010,6 +2044,7 @@ func _on_grabber_finger_anted(_prop: GrabbableProp) -> void:
 
 	_anted_this_round += 1
 	_ante_remaining = maxi(_ante_remaining - 1, 0)
+	audio.play_finger_select_tick()
 	camera_rig.add_trauma(0.18)
 	_pulse_impact_light(Color(1.0, 0.80, 0.36), 1.4)
 	_update_ui()
@@ -2027,6 +2062,7 @@ func _on_grabber_finger_anted(_prop: GrabbableProp) -> void:
 func _on_grabber_finger_returned_to_jar(_prop: GrabbableProp) -> void:
 	_jar_count += 1
 	finger_jar.drop_finger(0.0)
+	audio.play_jar_drop()
 	_update_ui()
 
 
@@ -2036,6 +2072,8 @@ func _on_grabber_ring_snapped_to_thumb(_prop: GrabbableProp) -> void:
 	_lucky_ring_equipped = true
 	player_left_hand.equip_lucky_ring(true)
 	jewelry_box.close_lid(0.30)
+	audio.play_peg_click()
+	audio.play_finger_select_tick()
 	camera_rig.add_trauma(0.22)
 	_pulse_impact_light(Color(1.0, 0.86, 0.38), 1.8)
 	_update_ui()
@@ -2099,6 +2137,7 @@ func _on_grabber_ring_snapped_to_thumb(_prop: GrabbableProp) -> void:
 
 func _on_grabber_finger_lost_off_desk(_prop: GrabbableProp) -> void:
 	# Genuine physical comedy: fumbled finger rolled off the desk edge into the dark abyss!
+	audio.play_footstep(-2.0)
 	camera_rig.add_trauma(0.28)
 	_trigger_screen_flash(Color(0.90, 0.14, 0.12), 0.30)
 	_show_callout("FINGER LOST!", "IT ROLLED OFF THE DESK", Color(1.0, 0.42, 0.30), 1.4)
@@ -2113,6 +2152,7 @@ func _on_grabber_finger_lost_off_desk(_prop: GrabbableProp) -> void:
 
 func _on_grabber_ring_lost_off_desk(_prop: GrabbableProp) -> void:
 	# Return dropped ring back to the open Jewelry Box so tutorial / ring equip never softlocks
+	audio.play_jar_drop()
 	jewelry_box.set_ring_in_box(true)
 	jewelry_box.open_lid(0.24)
 	_show_callout("RING DROPPED", "RETURNED TO JEWELRY BOX", Color(1.0, 0.80, 0.38), 1.15)

@@ -9,6 +9,7 @@ extends Node3D
 #     Mason Jar return, and Thumb Ring equipping (reusable for any future Rings/items).
 # Purely visual/physical feel (no SFX). All feel parameters exposed as @export for Inspector tuning.
 
+signal prop_picked_up(prop: GrabbableProp)
 signal finger_plucked_from_jar(prop: GrabbableProp)
 signal ring_plucked_from_box(prop: GrabbableProp)
 signal finger_snapped_to_stump(prop: GrabbableProp, finger_name: String)
@@ -22,7 +23,7 @@ const SEVERED_FINGER_SCENE := preload("res://scenes/severed_finger_body.tscn")
 const LUCKY_RING_MODEL := preload("res://assets/models/lucky_ring.glb")
 
 @export_group("Spring-Damper Carry")
-@export var grab_hover_height: float = 0.145
+@export var grab_hover_height: float = 0.105
 @export var grab_spring_stiffness: float = 210.0
 @export var grab_spring_damping: float = 22.0
 @export var carry_tilt_strength: float = 0.55
@@ -34,11 +35,11 @@ const LUCKY_RING_MODEL := preload("res://assets/models/lucky_ring.glb")
 @export var kill_zone_y: float = -0.45
 
 @export_group("Magnetic Snap Radii & Picking")
-@export var stump_snap_radius: float = 0.088
-@export var ante_snap_radius: float = 0.140
-@export var ring_snap_radius: float = 0.098
-@export var jar_snap_radius: float = 0.095
-@export var prop_pick_radius_px: float = 46.0
+@export var stump_snap_radius: float = 0.095
+@export var ante_snap_radius: float = 0.155
+@export var ring_snap_radius: float = 0.108
+@export var jar_snap_radius: float = 0.105
+@export var prop_pick_radius_px: float = 52.0
 
 var _camera: Camera3D = null
 var _subviewport_container: SubViewportContainer = null
@@ -64,10 +65,11 @@ var _carry_base_yaw: float = 0.0
 var _last_window_mouse: Vector2 = Vector2.ZERO
 var _time: float = 0.0
 
-# Subtle diegetic socket halos + grounded carry drop shadow
+# Subtle soft radial socket glows + grounded carry drop shadow
 var _socket_halos: Array[Dictionary] = []
 var _carry_shadow: MeshInstance3D = null
 var _carry_shadow_mat: StandardMaterial3D = null
+var _ring_thumb_glowing: bool = false
 
 
 func _ready() -> void:
@@ -136,8 +138,14 @@ func release_without_throw() -> void:
 		_grabbed_prop.set_hover_highlight(false)
 	_grabbed_prop = null
 	_hide_all_socket_halos()
+	_clear_ring_thumb_glow()
 	if _carry_shadow != null:
 		_carry_shadow.visible = false
+	if _player_left_hand != null:
+		_player_left_hand.set_ambient_hand_glow(false)
+	for p in _active_props:
+		if is_instance_valid(p):
+			p.set_next_step_glow(false)
 
 
 func spawn_loose_finger(
@@ -212,6 +220,7 @@ func try_begin_grab(window_pos: Vector2) -> bool:
 	var picked := _pick_loose_prop_under_mouse(window_pos)
 	if picked != null:
 		_start_carrying_prop(picked, window_pos)
+		prop_picked_up.emit(picked)
 		return true
 
 	# 2. Pluck a real RigidBody3D finger straight out of the Mason Jar!
@@ -246,6 +255,7 @@ func try_release_grab(window_pos: Vector2) -> bool:
 	prop.set_grabbed_mode(false)
 	prop.set_hover_highlight(false)
 	_hide_all_socket_halos()
+	_clear_ring_thumb_glow()
 	if _carry_shadow != null:
 		_carry_shadow.visible = false
 
@@ -285,6 +295,7 @@ func _start_carrying_prop(prop: GrabbableProp, window_pos: Vector2) -> void:
 	_clear_hover_visuals()
 	_grabbed_prop = prop
 	prop.set_grabbed_mode(true)
+	prop.set_next_step_glow(false)
 	prop.set_hover_highlight(true, Color(1.0, 0.90, 0.54))
 	_carry_target_world = _project_mouse_to_carry_plane(window_pos)
 	_prev_carry_target = _carry_target_world
@@ -327,6 +338,8 @@ func _physics_process(delta: float) -> void:
 			_grabbed_prop.angular_velocity *= 0.7
 
 		_update_carry_shadow_and_sockets()
+	else:
+		_update_idle_next_step_glows()
 
 	# 2. Monitor all loose RigidBody3D props: kill-zone roll-off + physical Ante Pot Tray landing!
 	for i in range(_active_props.size() - 1, -1, -1):
@@ -507,17 +520,29 @@ func _update_carry_shadow_and_sockets() -> void:
 			_carry_shadow.scale = Vector3(sc, 1.0, sc)
 			_carry_shadow_mat.albedo_color.a = lerpf(0.62, 0.28, h)
 
-	# Show subtle pulsing magnetic halos on every compatible socket
+	# Show soft warm glows on compatible sockets (NO hard torus rings!)
 	var sockets := _collect_active_sockets_for_item(_grabbed_prop.item_type)
 	var closest := _find_closest_matching_socket(_grabbed_prop)
-	var pulse := 0.5 + 0.5 * sin(_time * 8.5)
+	var pulse := 0.5 + 0.5 * sin(_time * 4.6)
 
 	var ante_hot := (not closest.is_empty() and String(closest["type"]) == "ante_plate")
 	var jar_hot := (not closest.is_empty() and String(closest["type"]) == "jar")
+	var ring_thumb_hot := (not closest.is_empty() and String(closest["type"]) == "ring_thumb")
 	if _pot_tray != null:
 		_pot_tray.set_ante_highlight(ante_drop_enabled and _grabbed_prop.item_type == "finger", ante_hot)
 	if _finger_jar != null:
 		_finger_jar.set_grab_highlight(_grabbed_prop.item_type == "finger", jar_hot)
+
+	# Direct soft golden glow right on the Thumb when carrying a Ring!
+	if _grabbed_prop.item_type == "ring" and _player_left_hand != null and _player_left_hand.is_finger_attached("Thumb") and not _player_left_hand.has_lucky_ring():
+		var thumb_col := Color(1.0, 0.94, 0.58) if ring_thumb_hot else Color(1.0, 0.84, 0.40)
+		_player_left_hand.highlight_finger("Thumb", thumb_col, true)
+		_ring_thumb_glowing = true
+	else:
+		_clear_ring_thumb_glow()
+
+	if _player_left_hand != null:
+		_player_left_hand.set_ambient_hand_glow(false)
 
 	for idx in range(_socket_halos.size()):
 		var hnode: MeshInstance3D = _socket_halos[idx]["mesh"]
@@ -525,20 +550,68 @@ func _update_carry_shadow_and_sockets() -> void:
 		if idx < sockets.size():
 			var s := sockets[idx]
 			var stype := String(s["type"])
-			# Pot Tray & Jar already have dedicated rim glows; show torus halos on stumps & thumb ring!
+			# Pot Tray & Jar already have dedicated soft radial glow pools; show soft glows on stumps & thumb!
 			if stype == "ante_plate" or stype == "jar":
 				hnode.visible = false
 				continue
 			var s_pos: Vector3 = s["pos"]
 			var is_hot: bool = (not closest.is_empty() and s_pos.is_equal_approx(closest["pos"] as Vector3))
-			var sc: float = float(s["halo_scale"]) * (1.28 + pulse * 0.14 if is_hot else 0.92 + pulse * 0.08)
+			var base_diam := 0.115 if stype == "ring_thumb" else 0.088
+			var sc := base_diam * ((1.22 + pulse * 0.12) if is_hot else (0.92 + pulse * 0.10))
 			hnode.visible = true
 			hnode.global_position = s_pos + Vector3(0.0, 0.008, 0.0)
-			hnode.scale = Vector3(sc / 0.03, 1.0, sc / 0.03)
-			var col: Color = Color(1.0, 0.95, 0.58) if is_hot else (s["color"] as Color)
-			hmat.albedo_color = Color(col.r, col.g, col.b, 0.96 if is_hot else 0.54)
+			hnode.scale = Vector3.ONE * sc
+			var col: Color = Color(1.0, 0.94, 0.56) if is_hot else (s["color"] as Color)
+			var alpha := (0.58 + pulse * 0.14) if is_hot else (0.28 + pulse * 0.12)
+			hmat.albedo_color = Color(col.r, col.g, col.b, alpha)
 		else:
 			hnode.visible = false
+
+
+func _update_idle_next_step_glows() -> void:
+	if not enabled:
+		for p in _active_props:
+			if is_instance_valid(p):
+				p.set_next_step_glow(false)
+		if _player_left_hand != null:
+			_player_left_hand.set_ambient_hand_glow(false)
+		return
+
+	var loose_fingers := get_loose_finger_count()
+	var has_jar := _jar_count_fn.is_valid() and int(_jar_count_fn.call()) > 0
+	var need_reattach := stump_snap_enabled and not ante_drop_enabled and _player_left_hand != null and _player_left_hand.get_missing_count() > 0
+
+	# Soft warm glow on any loose un-anted finger sitting on the chopping block or desk!
+	for p in _active_props:
+		if not is_instance_valid(p):
+			continue
+		if p.item_type == "finger" and not p.registered_ante and not p.in_jar:
+			p.set_next_step_glow(ante_drop_enabled or need_reattach, Color(1.0, 0.84, 0.44))
+		elif p.item_type == "ring":
+			p.set_next_step_glow(true, Color(1.0, 0.88, 0.44))
+		else:
+			p.set_next_step_glow(false)
+
+	# During ANTE with no loose fingers yet: gently glow Left Hand (click to chop!) & Jar (if it has fingers)
+	if _player_left_hand != null:
+		var glow_hand_to_chop := ante_drop_enabled and loose_fingers == 0 and _player_left_hand.get_attached_count() > 0
+		_player_left_hand.set_ambient_hand_glow(glow_hand_to_chop, Color(1.0, 0.74, 0.36))
+
+	# Gently glow Pot Tray whenever a loose finger or jar finger is ready to be dropped into Ante
+	if _pot_tray != null:
+		_pot_tray.set_ante_highlight(ante_drop_enabled and (loose_fingers > 0 or has_jar), false)
+
+	# Gently glow Mason Jar when you can pluck a finger for Ante or Reattach
+	if _finger_jar != null:
+		var want_jar_cue := jar_pluck_enabled and has_jar and ((ante_drop_enabled and loose_fingers == 0) or need_reattach)
+		var jar_hover := jar_pluck_enabled and has_jar and _is_mouse_over_jar(_last_window_mouse)
+		_finger_jar.set_grab_highlight(want_jar_cue or jar_hover, jar_hover)
+
+
+func _clear_ring_thumb_glow() -> void:
+	if _ring_thumb_glowing and _player_left_hand != null:
+		_player_left_hand.clear_finger_highlight()
+	_ring_thumb_glowing = false
 
 
 func _update_idle_hover(window_pos: Vector2) -> void:
@@ -548,15 +621,7 @@ func _update_idle_hover(window_pos: Vector2) -> void:
 			_hovered_prop.set_hover_highlight(false)
 		_hovered_prop = picked
 		if _hovered_prop != null:
-			_hovered_prop.set_hover_highlight(true, Color(1.0, 0.88, 0.48))
-
-	if _finger_jar != null:
-		var has_jar := _jar_count_fn.is_valid() and int(_jar_count_fn.call()) > 0
-		var jar_hover := jar_pluck_enabled and has_jar and _is_mouse_over_jar(window_pos)
-		_finger_jar.set_grab_highlight(jar_pluck_enabled and has_jar, jar_hover)
-
-	if _pot_tray != null:
-		_pot_tray.set_ante_highlight(ante_drop_enabled, false)
+			_hovered_prop.set_hover_highlight(true, Color(1.0, 0.90, 0.54))
 
 	if _jewelry_box != null and ring_pluck_enabled and _jewelry_box.has_lucky_ring() and _jewelry_box.is_open():
 		_jewelry_box.set_ring_hovered(_is_mouse_over_jewelry_ring(window_pos))
@@ -593,12 +658,15 @@ func _project_mouse_to_carry_plane(window_pos: Vector2) -> Vector3:
 	var sv_pos: Vector2 = sv_info["pos"]
 	var ray_origin := _camera.project_ray_origin(sv_pos)
 	var ray_dir := _camera.project_ray_normal(sv_pos)
-	var carry_plane := Plane(Vector3.UP, grab_hover_height)
-	var hit: Variant = carry_plane.intersects_ray(ray_origin, ray_dir)
+	# Project onto tabletop height (y = 0.025) so the carried prop's drop shadow & snap footprint
+	# land 1:1 where the player points (Pot Tray, Thumb, Stumps, Jar), then lift straight to grab_hover_height!
+	var desk_plane := Plane(Vector3.UP, 0.025)
+	var hit: Variant = desk_plane.intersects_ray(ray_origin, ray_dir)
 	if hit is Vector3:
 		var pt := hit as Vector3
 		# Allow dragging freely PAST the desk edges (no invisible walls!) with generous room to fumble/toss!
 		pt.x = clampf(pt.x, -1.15, 1.15)
+		pt.y = grab_hover_height
 		pt.z = clampf(pt.z, -0.68, 0.78)
 		return pt
 	return Vector3(0.0, grab_hover_height, 0.05)
@@ -656,20 +724,23 @@ func _is_mouse_over_jewelry_ring(window_pos: Vector2) -> bool:
 
 
 func _build_socket_halo_pool() -> void:
+	var soft_tex := GrabbableProp.get_shared_soft_glow_texture()
 	for i in range(6):
 		var mat := StandardMaterial3D.new()
 		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.albedo_color = Color(1.0, 0.85, 0.42, 0.65)
+		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		mat.no_depth_test = false
+		mat.albedo_texture = soft_tex
+		mat.albedo_color = Color(1.0, 0.85, 0.42, 0.0)
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 		var mi := MeshInstance3D.new()
-		var tm := TorusMesh.new()
-		tm.inner_radius = 0.024
-		tm.outer_radius = 0.030
-		tm.rings = 14
-		tm.ring_segments = 6
-		mi.mesh = tm
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.0, 1.0)
+		mi.mesh = qm
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.visible = false

@@ -22,6 +22,8 @@ static func _ensure_resources() -> void:
 		_splatter_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		_splatter_mat.albedo_color = Color(0.36, 0.015, 0.018, 0.94)
 		_splatter_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_splatter_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		_splatter_mat.render_priority = -1
 		_splatter_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 
@@ -173,7 +175,7 @@ static func _spawn_block_splatter(parent: Node3D, world_pos: Vector3) -> void:
 	# Keep splatter cleanly within the wooden chopping block top face
 	var bx := clampf(world_pos.x + randf_range(-0.012, 0.012), -0.10, 0.18)
 	var bz := clampf(world_pos.z + randf_range(-0.012, 0.012), -0.09, 0.13)
-	var by := 0.0462 + randf_range(0.0, 0.0008)
+	var by := 0.0366 + randf_range(0.0, 0.0004)
 
 	var cluster := Node3D.new()
 	parent.add_child(cluster)
