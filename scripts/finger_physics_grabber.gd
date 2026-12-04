@@ -23,7 +23,7 @@ const SEVERED_FINGER_SCENE := preload("res://scenes/severed_finger_body.tscn")
 const LUCKY_RING_MODEL := preload("res://assets/models/lucky_ring.glb")
 
 @export_group("Spring-Damper Carry")
-@export var grab_hover_height: float = 0.105
+@export var grab_hover_height: float = 0.078
 @export var grab_spring_stiffness: float = 210.0
 @export var grab_spring_damping: float = 22.0
 @export var carry_tilt_strength: float = 0.55
@@ -488,15 +488,49 @@ func _find_closest_matching_socket(prop: GrabbableProp) -> Dictionary:
 	var sockets := _collect_active_sockets_for_item(prop.item_type)
 	var ppos := prop.global_position
 	var best: Dictionary = {}
-	var best_dist := 999.0
+	var best_score := 999.0
+
+	var sv_info := _window_to_sv(_last_window_mouse)
+	var has_sv := bool(sv_info.get("valid", false))
+	var sv_pos: Vector2 = sv_info.get("pos", Vector2.ZERO)
+	var sv_size: Vector2 = sv_info.get("size", Vector2(640.0, 360.0))
+	var cursor_desk_hit: Variant = null
+	if has_sv:
+		var ray_origin := _camera.project_ray_origin(sv_pos)
+		var ray_dir := _camera.project_ray_normal(sv_pos)
+		cursor_desk_hit = Plane(Vector3.UP, 0.022).intersects_ray(ray_origin, ray_dir)
+
 	for s in sockets:
+		var stype := String(s["type"])
 		var spos: Vector3 = s["pos"]
 		var rad: float = float(s["radius"])
-		# Use horizontal-weighted 3D distance so hovering right above a socket snaps effortlessly!
+
+		# 1. Direct 3D proximity between carried object and socket
 		var diff := ppos - spos
-		var dist := Vector3(diff.x, diff.y * 0.55, diff.z).length()
-		if dist <= rad and dist < best_dist:
-			best_dist = dist
+		var dist3d := Vector3(diff.x, diff.y * 0.55, diff.z).length()
+		var matched := (dist3d <= rad)
+		var score := dist3d
+
+		# 2. Also match if the player's mouse cursor is pointing directly at the target!
+		if not matched and has_sv:
+			if stype == "ante_plate" and _pot_tray != null and cursor_desk_hit is Vector3:
+				var dpt := cursor_desk_hit as Vector3
+				if _pot_tray.is_point_in_tray_bounds(dpt, 0.024):
+					matched = true
+					score = dpt.distance_to(spos) * 0.5
+			elif stype == "jar" and _is_mouse_over_jar(_last_window_mouse):
+				matched = true
+				score = 0.03
+			elif (stype == "ring_thumb" or stype == "stump") and not _camera.is_position_behind(spos):
+				var sp := _camera.unproject_position(spos)
+				var px_rad := sv_size.y * (0.12 if stype == "ring_thumb" else 0.095)
+				var px_d := sv_pos.distance_to(sp)
+				if px_d <= px_rad:
+					matched = true
+					score = (px_d / maxf(px_rad, 1.0)) * rad * 0.6
+
+		if matched and score < best_score:
+			best_score = score
 			best = s
 	return best
 
@@ -634,13 +668,17 @@ func _project_mouse_to_carry_plane(window_pos: Vector2) -> Vector3:
 	var sv_info := _window_to_sv(window_pos)
 	if not sv_info["valid"]:
 		return Vector3(0.0, grab_hover_height, 0.05)
+
+	# When carrying a finger directly over the tall Mason Jar, lift gracefully over the jar rim!
+	if is_carrying() and _grabbed_prop.item_type == "finger" and _is_mouse_over_jar(window_pos):
+		return _finger_jar.get_mouth_world_pos() + Vector3(0.0, 0.035, 0.0)
+
 	var sv_pos: Vector2 = sv_info["pos"]
 	var ray_origin := _camera.project_ray_origin(sv_pos)
 	var ray_dir := _camera.project_ray_normal(sv_pos)
-	# Project onto tabletop height (y = 0.025) so the carried prop's drop shadow & snap footprint
-	# land 1:1 where the player points (Pot Tray, Thumb, Stumps, Jar), then lift straight to grab_hover_height!
-	var desk_plane := Plane(Vector3.UP, 0.025)
-	var hit: Variant = desk_plane.intersects_ray(ray_origin, ray_dir)
+	# Intersect directly at grab_hover_height so the carried object sits dead-center under your cursor!
+	var carry_plane := Plane(Vector3.UP, grab_hover_height)
+	var hit: Variant = carry_plane.intersects_ray(ray_origin, ray_dir)
 	if hit is Vector3:
 		var pt := hit as Vector3
 		# Allow dragging freely PAST the desk edges (no invisible walls!) with generous room to fumble/toss!
