@@ -4,6 +4,7 @@ extends CanvasLayer
 signal selection_changed(index: int)
 signal option_confirmed(item_id: String, index: int)
 signal modal_closed
+signal rps_mode_changed(hold_to_throw: bool)
 
 const GRUNGE_SHADER := preload("res://shaders/menu_grunge_overlay.gdshader")
 const FINGER_ICON_TEX := preload("res://assets/ui/menu_finger_icon.png")
@@ -28,6 +29,7 @@ var _modal_open: String = ""
 var _audio: AudioManager = null
 var _subviewport_container: SubViewportContainer = null
 var _camera_rig: CameraRig = null
+var _mouse_rps: MouseRPSController = null
 
 var _root: Control
 var _backdrop: ColorRect
@@ -50,6 +52,7 @@ var _modal_back_btn: Button
 var _fullscreen_check: CheckBox
 var _mute_check: CheckBox
 var _shake_check: CheckBox
+var _rps_hold_check: CheckBox
 var _ambience_slider: HSlider
 var _ambience_val_lbl: Label
 var _sfx_slider: HSlider
@@ -68,10 +71,11 @@ func _ready() -> void:
 	visible = false
 
 
-func setup(audio_mgr: AudioManager, sv_container: SubViewportContainer, cam: CameraRig) -> void:
+func setup(audio_mgr: AudioManager, sv_container: SubViewportContainer, cam: CameraRig, mouse_rps_ctrl: MouseRPSController = null) -> void:
 	_audio = audio_mgr
 	_subviewport_container = sv_container
 	_camera_rig = cam
+	_mouse_rps = mouse_rps_ctrl
 	_sync_settings_ui()
 
 
@@ -326,6 +330,8 @@ func _sync_settings_ui() -> void:
 		_pix_val_lbl.text = "%d" % sh
 	if _camera_rig != null:
 		_shake_check.set_pressed_no_signal(_camera_rig.shake_enabled)
+	if _mouse_rps != null and _rps_hold_check != null:
+		_rps_hold_check.set_pressed_no_signal(_mouse_rps.hold_to_throw_mode)
 
 
 func _build_ui() -> void:
@@ -504,7 +510,7 @@ func _build_ui() -> void:
 	_root.add_child(bottom_bar)
 
 	var left_hint := Label.new()
-	left_hint.text = "CHOPPING BLOCK  •  v0.21.0"
+	left_hint.text = "CHOPPING BLOCK  •  v0.22.0"
 	left_hint.anchor_top = 0.0
 	left_hint.anchor_bottom = 1.0
 	left_hint.offset_left = 26
@@ -610,6 +616,18 @@ func _build_ui() -> void:
 	)
 	_settings_box.add_child(_shake_check)
 
+	_rps_hold_check = CheckBox.new()
+	_rps_hold_check.text = "  RPS: Hold Click to Pump & Aim (Release to Throw)"
+	_rps_hold_check.add_theme_font_size_override("font_size", 17)
+	_rps_hold_check.add_theme_color_override("font_color", Color(0.96, 0.88, 0.66))
+	_rps_hold_check.button_pressed = true
+	_rps_hold_check.toggled.connect(func(on: bool):
+		if _mouse_rps != null:
+			_mouse_rps.hold_to_throw_mode = on
+		rps_mode_changed.emit(on)
+	)
+	_settings_box.add_child(_rps_hold_check)
+
 	# Ambience Volume Slider
 	var amb_pair := _add_settings_slider(_settings_box, "Ambience Volume", -26.0, 0.0, 0.5, -10.0)
 	_ambience_slider = amb_pair["slider"]
@@ -617,7 +635,7 @@ func _build_ui() -> void:
 	_ambience_slider.value_changed.connect(func(v: float):
 		_ambience_val_lbl.text = "%.1f dB" % v
 		if _audio != null:
-			_audio.set_ambience_volume_db(v)
+			_audio.set_ambience_volume(v)
 	)
 
 	# SFX Volume Slider

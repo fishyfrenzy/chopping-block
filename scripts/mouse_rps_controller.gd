@@ -26,6 +26,7 @@ const BEAT_WORDS: Array[String] = ["ROCK", "PAPER", "SCISSORS"]
 const HAND_ZONE_X: Array[float] = [-0.045, 0.040, 0.125]
 
 @export_group("Pump Cadence (Short Wrist Flick)")
+@export var hold_to_throw_mode: bool = true
 @export var pump_up_delta_px: float = 44.0
 @export var pump_down_delta_px: float = 44.0
 @export var pump_vertical_sensitivity: float = 0.0118
@@ -56,6 +57,7 @@ var _camera_rig: CameraRig = null
 var _lamp_rig: LampSway = null
 
 var _state: State = State.INACTIVE
+var _mouse_held: bool = false
 var _pump_count: int = 0
 var _armed_apex: bool = false
 var _accum_up_px: float = 0.0
@@ -133,6 +135,7 @@ func compute_slam_trauma(slam_intensity: float) -> float:
 
 func activate() -> void:
 	_state = State.PUMPING
+	_mouse_held = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	_pump_count = 0
 	_armed_apex = false
 	_accum_up_px = 0.0
@@ -157,7 +160,7 @@ func activate() -> void:
 		_enemy_hand.move_to_world_transform(Vector3(-0.12, 0.024, -0.25), Vector3(0.0, PI, 0.0))
 
 	if _cadence_label != null:
-		_cadence_label.text = "PUMP x3"
+		_cadence_label.text = "HOLD!" if (hold_to_throw_mode and not _mouse_held) else "PUMP x3"
 		_cadence_label.modulate = Color(0.96, 0.89, 0.72, 0.84)
 		_cadence_label.visible = true
 
@@ -169,6 +172,7 @@ func activate() -> void:
 
 func deactivate(reset_hands: bool = false) -> void:
 	_state = State.INACTIVE
+	_mouse_held = false
 	_sign_locked = false
 	_vel_samples.clear()
 	Engine.time_scale = 1.0
@@ -205,18 +209,64 @@ func handle_mouse_motion(event: InputEventMouseMotion) -> void:
 		_process_slow_mo_motion(event.position, dy)
 
 
-func handle_mouse_click(mouse_pos: Vector2) -> bool:
-	# Allow snappy left-click completion in any selection zone during Slow-Mo (in addition to whipping down!)
-	if _state != State.SLOW_MO_AIM:
+func handle_mouse_button(pressed: bool, mouse_pos: Vector2) -> bool:
+	if _state == State.INACTIVE:
 		return false
-	if not _sign_locked:
-		_update_zone_from_mouse_pos(mouse_pos)
-		_apply_live_hand_sign_pose()
-	_complete_whip_slam(0.72)
-	return true
+
+	if hold_to_throw_mode:
+		if pressed:
+			_mouse_held = true
+			if _state == State.PUMPING and _cadence_label != null:
+				if _pump_count == 0:
+					_cadence_label.text = "PUMP x3"
+				elif _pump_count >= 3:
+					_cadence_label.text = "LIFT!"
+				_cadence_label.modulate = Color(1.0, 0.90, 0.56, 0.92)
+			elif _state == State.SLOW_MO_AIM:
+				_update_zone_from_mouse_pos(mouse_pos)
+				_apply_live_hand_sign_pose()
+			return true
+		else:
+			if not _mouse_held:
+				return false
+			_mouse_held = false
+			if _state == State.SLOW_MO_AIM:
+				# Release throws whichever sign is currently aimed (even after roaming left/right/bottom!)
+				_update_zone_from_mouse_pos(mouse_pos)
+				_apply_live_hand_sign_pose()
+				var intensity := maxf(_compute_slam_intensity(), 0.62)
+				_complete_whip_slam(intensity)
+				return true
+			elif _state == State.PUMPING:
+				# Released before Slow-Mo: relax fist down while preserving pump count
+				_armed_apex = false
+				_accum_up_px = 0.0
+				_accum_down_px = 0.0
+				_target_hand_lift = 0.0
+				if _cadence_label != null and _pump_count == 0:
+					_cadence_label.text = "HOLD!"
+					_cadence_label.modulate = Color(0.96, 0.89, 0.72, 0.84)
+				return true
+		return false
+
+	# Classic Flick mode (toggled off in Settings): clicking in Slow-Mo slams immediately
+	if pressed and _state == State.SLOW_MO_AIM:
+		if not _sign_locked:
+			_update_zone_from_mouse_pos(mouse_pos)
+			_apply_live_hand_sign_pose()
+		_complete_whip_slam(0.72)
+		return true
+	return false
+
+
+func handle_mouse_click(mouse_pos: Vector2) -> bool:
+	return handle_mouse_button(true, mouse_pos)
 
 
 func _process_pump_motion(dy: float) -> void:
+	if hold_to_throw_mode and not _mouse_held:
+		return
+
 	if dy < 0.0:
 		var up_px := -dy
 		_accum_up_px += up_px
@@ -302,7 +352,7 @@ func _enter_slow_mo_aim() -> void:
 	if _overlay_root != null:
 		_overlay_root.visible = true
 	if _cadence_label != null:
-		_cadence_label.text = "SHOOT!"
+		_cadence_label.text = "RELEASE!" if hold_to_throw_mode else "SHOOT!"
 		_cadence_label.modulate = Color(1.0, 0.92, 0.52, 0.96)
 		_cadence_label.visible = true
 		_cadence_flash_timer = 0.24
@@ -313,7 +363,26 @@ func _enter_slow_mo_aim() -> void:
 func _process_slow_mo_motion(mouse_pos: Vector2, dy: float) -> void:
 	var now_usec := Time.get_ticks_usec()
 
-	# Angled fan steering (down-left = ROCK, straight down = PAPER, down-right = SCISSORS) until lock-in!
+	if hold_to_throw_mode:
+		# Free aim mode while LMB stays held: move left, right, up, or all the way to the bottom freely!
+		# Selection NEVER locks or slams until the player releases the mouse button!
+		var prev_choice := _selected_choice
+		_update_zone_from_mouse_pos(mouse_pos)
+		if _selected_choice != prev_choice:
+			_apply_live_hand_sign_pose()
+			choice_hovered.emit(_selected_choice)
+
+		if dy > 0.0:
+			_vel_samples.append({"t": now_usec, "dy": dy})
+		var root_vp := get_tree().root
+		if root_vp != null:
+			var vp_h := maxf(root_vp.get_visible_rect().size.y, 1.0)
+			var ny := clampf(mouse_pos.y / vp_h, 0.0, 1.0)
+			# Smoothly hover hand height with cursor Y (staying hovering above the block until release!)
+			_target_hand_lift = clampf(1.0 - inverse_lerp(0.18, 0.88, ny) * 0.72, 0.28, 1.0)
+		return
+
+	# Classic Flick mode: angled fan steering until early downward lock-in, auto-slam at full travel
 	if not _sign_locked:
 		var prev_choice := _selected_choice
 		_update_zone_from_mouse_pos(mouse_pos)

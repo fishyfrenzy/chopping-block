@@ -213,10 +213,12 @@ func _ready() -> void:
 	dev_menu.request_swap_opponent.connect(_dev_swap_opponent)
 	dev_menu.request_open_shop.connect(_dev_open_shop)
 
-	main_menu.setup(audio, subviewport_container, camera_rig)
+	mouse_rps.hold_to_throw_mode = _load_rps_hold_setting()
+	main_menu.setup(audio, subviewport_container, camera_rig, mouse_rps)
 	main_menu.selection_changed.connect(_on_menu_selection_changed)
 	main_menu.option_confirmed.connect(_on_menu_option_confirmed)
 	main_menu.modal_closed.connect(_on_menu_modal_closed)
+	main_menu.rps_mode_changed.connect(_on_rps_mode_changed)
 
 	_cursor_finger_tex = _prepare_cursor_texture(CURSOR_FINGER_TEX)
 	_cursor_cleaver_tex = _prepare_cursor_texture(CURSOR_CLEAVER_TEX)
@@ -324,24 +326,42 @@ func _update_tutorial_glow(delta: float) -> void:
 			)
 
 
-func _has_seen_intro() -> bool:
+func _load_profile_dict() -> Dictionary:
 	if not FileAccess.file_exists(PROFILE_PATH):
-		return false
+		return {}
 	var f := FileAccess.open(PROFILE_PATH, FileAccess.READ)
 	if f == null:
-		return false
+		return {}
 	var parsed: Variant = JSON.parse_string(f.get_as_text())
 	f.close()
-	if parsed is Dictionary:
-		return bool((parsed as Dictionary).get("intro_v2_seen", false))
-	return false
+	return (parsed as Dictionary) if (parsed is Dictionary) else {}
+
+
+func _save_profile_dict(data: Dictionary) -> void:
+	var f := FileAccess.open(PROFILE_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(data))
+		f.close()
+
+
+func _has_seen_intro() -> bool:
+	return bool(_load_profile_dict().get("intro_v2_seen", false))
 
 
 func _mark_intro_seen() -> void:
-	var f := FileAccess.open(PROFILE_PATH, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify({"intro_v2_seen": true}))
-		f.close()
+	var data := _load_profile_dict()
+	data["intro_v2_seen"] = true
+	_save_profile_dict(data)
+
+
+func _load_rps_hold_setting() -> bool:
+	return bool(_load_profile_dict().get("rps_hold_to_throw", true))
+
+
+func _on_rps_mode_changed(hold_to_throw: bool) -> void:
+	var data := _load_profile_dict()
+	data["rps_hold_to_throw"] = hold_to_throw
+	_save_profile_dict(data)
 
 
 func _prepare_cursor_texture(src: Texture2D) -> Texture2D:
@@ -567,15 +587,15 @@ func _unhandled_input(event: InputEvent) -> void:
 					main_menu.activate_from_hand_click(clicked if clicked >= 0 else main_menu.get_selected_index())
 			return
 
-	# 100% Mouse-Driven RPS Throw (3 Pumps -> Slow-Mo Aim -> Whip Slam OR Click in Screen Third!)
+	# 100% Mouse-Driven RPS Throw (Hold & Release default, or Classic Flick via Settings!)
 	if _phase == Phase.CHOOSE and not dev_menu.is_menu_open():
 		if event is InputEventMouseMotion:
 			mouse_rps.handle_mouse_motion(event as InputEventMouseMotion)
 			return
 		elif event is InputEventMouseButton:
 			var mb := event as InputEventMouseButton
-			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed:
-				if mouse_rps.handle_mouse_click(mb.position):
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mouse_rps.handle_mouse_button(mb.pressed, mb.position):
 					return
 
 	# Physical Mouse Grab-and-Drag (Loose Fingers, Jar Pluck, Lucky Ring, Ante Plate, Magnetic Stump Snap!)
