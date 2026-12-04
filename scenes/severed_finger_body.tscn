@@ -1,13 +1,14 @@
-[gd_scene load_steps=4 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="PackedScene" path="res://assets/models/severed_finger.glb" id="1_model"]
+[ext_resource type="Script" path="res://scripts/grabbable_prop.gd" id="2_grabbable"]
 
 [sub_resource type="PhysicsMaterial" id="PhysicsMaterial_finger"]
 friction = 0.94
 bounce = 0.08
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_finger"]
-radius = 0.010
+radius = 0.013
 height = 0.068
 
 [node name="SeveredFingerBody" type="RigidBody3D"]
@@ -17,6 +18,7 @@ continuous_cd = true
 can_sleep = true
 linear_damp = 1.65
 angular_damp = 2.2
+script = ExtResource("2_grabbable")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0)

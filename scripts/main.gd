@@ -62,6 +62,8 @@ const PROFILE_PATH := "user://chopping_block_profile.json"
 @onready var table_ante_holder: Node3D = $PSXViewportContainer/SubViewport/World/TableAnteFingers
 @onready var impact_light: OmniLight3D = $PSXViewportContainer/SubViewport/World/ImpactLight
 @onready var tutorial_glow_light: OmniLight3D = $PSXViewportContainer/SubViewport/World/TutorialGlowLight
+@onready var mouse_rps: MouseRPSController = $PSXViewportContainer/SubViewport/World/MouseRPSController
+@onready var finger_grabber: FingerPhysicsGrabber = $PSXViewportContainer/SubViewport/World/FingerPhysicsGrabber
 
 # Minimal HUD References
 @onready var round_label: Label = $HUD/TopBar/RoundLabel
@@ -172,23 +174,32 @@ func _ready() -> void:
 	world_root.add_child(_blood_splatter_holder)
 	_build_tutorial_glow_halo()
 
-	equip_ring_button.pressed.connect(_on_equip_lucky_ring)
-	reequip_ring_button.pressed.connect(_on_equip_lucky_ring)
-	ante_button.pressed.connect(_on_ante_pressed)
-	ante_jar_button.pressed.connect(_on_ante_from_jar_pressed)
-	rock_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.ROCK))
-	paper_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.PAPER))
-	scissors_button.pressed.connect(func(): _on_throw_selected(ThrowChoice.SCISSORS))
-	chop_prev_button.pressed.connect(func(): _cycle_chop_selection(-1))
-	chop_next_button.pressed.connect(func(): _cycle_chop_selection(1))
-	chop_confirm_button.pressed.connect(_on_confirm_active_chop)
-	reattach_button.pressed.connect(_on_reattach_pressed)
 	continue_button.pressed.connect(_on_continue_pressed)
-	shop_item1_button.pressed.connect(func(): _on_buy_shop_item(0))
-	shop_item2_button.pressed.connect(func(): _on_buy_shop_item(1))
-	shop_item3_button.pressed.connect(func(): _on_buy_shop_item(2))
 	leave_shop_button.pressed.connect(_on_leave_shop_pressed)
 	restart_button.pressed.connect(func(): _start_new_run(false))
+
+	mouse_rps.setup(player_right_hand, enemy_right_hand, camera_rig, lamp_rig)
+	mouse_rps.pump_beat_hit.connect(_on_mouse_rps_pump_beat)
+	mouse_rps.slow_mo_entered.connect(_on_mouse_rps_slow_mo)
+	mouse_rps.throw_slammed.connect(_on_mouse_rps_slammed)
+
+	finger_grabber.setup(
+		camera_rig,
+		subviewport_container,
+		player_left_hand,
+		pot_tray,
+		finger_jar,
+		jewelry_box,
+		func(): return _jar_count
+	)
+	finger_grabber.finger_plucked_from_jar.connect(_on_grabber_finger_plucked_from_jar)
+	finger_grabber.ring_plucked_from_box.connect(_on_grabber_ring_plucked_from_box)
+	finger_grabber.finger_snapped_to_stump.connect(_on_grabber_finger_snapped_to_stump)
+	finger_grabber.finger_anted_physically.connect(_on_grabber_finger_anted)
+	finger_grabber.finger_returned_to_jar.connect(_on_grabber_finger_returned_to_jar)
+	finger_grabber.ring_snapped_to_thumb.connect(_on_grabber_ring_snapped_to_thumb)
+	finger_grabber.finger_lost_off_desk.connect(_on_grabber_finger_lost_off_desk)
+	finger_grabber.ring_lost_off_desk.connect(_on_grabber_ring_lost_off_desk)
 
 	dialogue_box.setup(audio)
 
@@ -474,6 +485,58 @@ func _pick_menu_finger_under_mouse(window_pos: Vector2) -> int:
 	return best_idx
 
 
+func _is_mouse_over_player_left_hand(window_pos: Vector2) -> bool:
+	if player_left_hand == null or not player_left_hand.visible:
+		return false
+	var sv_info := _window_to_subviewport(window_pos)
+	if not sv_info["valid"]:
+		return false
+	var sv_pos: Vector2 = sv_info["pos"]
+	var sv_size: Vector2 = sv_info["size"]
+	var hand_w := player_left_hand.global_position + Vector3(0.0, 0.015, -0.055)
+	if camera_rig.is_position_behind(hand_w):
+		return false
+	return sv_pos.distance_to(camera_rig.unproject_position(hand_w)) <= sv_size.y * 0.22
+
+
+func _is_mouse_over_cleaver(window_pos: Vector2) -> bool:
+	if cleaver_rig == null or not cleaver_rig.visible:
+		return false
+	var sv_info := _window_to_subviewport(window_pos)
+	if not sv_info["valid"]:
+		return false
+	var sv_pos: Vector2 = sv_info["pos"]
+	var sv_size: Vector2 = sv_info["size"]
+	var cl_w := cleaver_rig.global_position + Vector3(0.0, 0.0, -0.04)
+	if camera_rig.is_position_behind(cl_w):
+		return false
+	return sv_pos.distance_to(camera_rig.unproject_position(cl_w)) <= sv_size.y * 0.16
+
+
+func _sync_tactile_controllers() -> void:
+	if mouse_rps != null:
+		if _phase == Phase.CHOOSE:
+			if not mouse_rps.is_active():
+				mouse_rps.activate()
+		else:
+			if mouse_rps.is_active():
+				mouse_rps.deactivate(false)
+
+	if finger_grabber != null:
+		var allow_grab := (_phase == Phase.RING_PICK or _phase == Phase.ANTE or _phase == Phase.BETWEEN_ROUNDS)
+		finger_grabber.enabled = allow_grab
+		finger_grabber.ante_drop_enabled = (_phase == Phase.ANTE and _ante_remaining > 0)
+		finger_grabber.jar_pluck_enabled = (_phase == Phase.ANTE or _phase == Phase.BETWEEN_ROUNDS)
+		finger_grabber.ring_pluck_enabled = _can_equip_ring_now()
+		finger_grabber.stump_snap_enabled = (_phase == Phase.BETWEEN_ROUNDS or _phase == Phase.ANTE)
+		if not allow_grab:
+			finger_grabber.release_without_throw()
+			if pot_tray != null:
+				pot_tray.set_ante_highlight(false, false)
+			if finger_jar != null:
+				finger_jar.set_grab_highlight(false, false)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if dev_menu.is_typing_notes():
 		return
@@ -500,6 +563,33 @@ func _unhandled_input(event: InputEvent) -> void:
 					main_menu.activate_from_hand_click(clicked if clicked >= 0 else main_menu.get_selected_index())
 			return
 
+	# 100% Mouse-Driven RPS Throw (3 Pumps -> Slow-Mo Aim -> Whip Slam)
+	if _phase == Phase.CHOOSE and not dev_menu.is_menu_open():
+		if event is InputEventMouseMotion:
+			mouse_rps.handle_mouse_motion(event as InputEventMouseMotion)
+			return
+
+	# Physical Mouse Grab-and-Drag (Loose Fingers, Jar Pluck, Lucky Ring, Ante Plate, Magnetic Stump Snap!)
+	if finger_grabber != null and finger_grabber.enabled and not dev_menu.is_menu_open():
+		if event is InputEventMouseMotion:
+			var mm := event as InputEventMouseMotion
+			finger_grabber.handle_mouse_motion(mm.position)
+			return
+		elif event is InputEventMouseButton:
+			var mb := event as InputEventMouseButton
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				if mb.pressed:
+					if finger_grabber.try_begin_grab(mb.position):
+						return
+					# During ANTE, clicking your Left Hand or the Cleaver starts the physical self-chop!
+					if _phase == Phase.ANTE and _ante_remaining > 0 and player_left_hand.get_attached_count() > 0:
+						if _is_mouse_over_player_left_hand(mb.position) or _is_mouse_over_cleaver(mb.position):
+							_on_ante_pressed()
+							return
+				else:
+					if finger_grabber.try_release_grab(mb.position):
+						return
+
 	# Trench Coat Merchant Shop: hover & click wares hanging directly inside the open trench coat!
 	if _phase == Phase.SHOP and not _shop_buying and not dev_menu.is_menu_open():
 		if event is InputEventMouseMotion:
@@ -519,18 +609,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_on_buy_shop_item(clicked)
 					return
 
-	# Allow hovering and clicking the Golden Lucky Ring inside the open Jewelry Box!
-	if _can_equip_ring_now() and not dev_menu.is_menu_open():
-		if event is InputEventMouseMotion:
-			var mm := event as InputEventMouseMotion
-			jewelry_box.set_ring_hovered(_is_mouse_over_jewelry_ring(mm.position))
-		elif event is InputEventMouseButton:
-			var mb := event as InputEventMouseButton
-			if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and _is_mouse_over_jewelry_ring(mb.position):
-				_on_equip_lucky_ring()
-				return
-
-	# Allow hovering and clicking fingers directly with the Cleaver cursor during self-chop or tie enemy-chop selection
+	# 100% Mouse-Driven Cleaver Aim & Click during self-chop or tie enemy-chop selection
 	if (_phase == Phase.PLAYER_CHOP_SELECT or _phase == Phase.TIE_CHOP_ENEMY_SELECT) and not dev_menu.is_menu_open():
 		var target_hand := enemy_left_hand if _phase == Phase.TIE_CHOP_ENEMY_SELECT else player_left_hand
 		if event is InputEventMouseMotion:
@@ -539,7 +618,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			if hovered >= 0 and hovered != _chop_selected_idx:
 				_chop_selected_idx = hovered
 				_apply_chop_highlight()
-				audio.play_finger_select_tick()
 				_update_ui()
 			return
 		if event is InputEventMouseButton:
@@ -566,46 +644,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		_enter_main_menu(false)
 		return
 
+	# Spacebar ONLY for advancing dialogue (handled in DialogueBox) and simple continue!
 	match _phase:
-		Phase.MAIN_MENU:
-			return
-		Phase.RING_PICK:
-			if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER or key.keycode == KEY_E:
-				_on_equip_lucky_ring()
-		Phase.ANTE:
-			if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
-				_on_ante_pressed()
-			elif key.keycode == KEY_J:
-				_on_ante_from_jar_pressed()
-		Phase.CHOOSE:
-			if key.keycode == KEY_1 or key.keycode == KEY_Q:
-				_on_throw_selected(ThrowChoice.ROCK)
-			elif key.keycode == KEY_2 or key.keycode == KEY_W:
-				_on_throw_selected(ThrowChoice.PAPER)
-			elif key.keycode == KEY_3 or key.keycode == KEY_E:
-				_on_throw_selected(ThrowChoice.SCISSORS)
-		Phase.PLAYER_CHOP_SELECT, Phase.TIE_CHOP_ENEMY_SELECT:
-			if key.keycode == KEY_A or key.keycode == KEY_LEFT:
-				_cycle_chop_selection(-1)
-			elif key.keycode == KEY_D or key.keycode == KEY_RIGHT:
-				_cycle_chop_selection(1)
-			elif key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
-				_on_confirm_active_chop()
 		Phase.BETWEEN_ROUNDS:
-			if key.keycode == KEY_R:
-				_on_reattach_pressed()
-			elif key.keycode == KEY_E and _can_equip_ring_now():
-				_on_equip_lucky_ring()
-			elif key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
+			if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
 				_on_continue_pressed()
 		Phase.SHOP:
-			if key.keycode == KEY_1:
-				_on_buy_shop_item(0)
-			elif key.keycode == KEY_2:
-				_on_buy_shop_item(1)
-			elif key.keycode == KEY_3:
-				_on_buy_shop_item(2)
-			elif key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
+			if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
 				_on_leave_shop_pressed()
 		Phase.GAME_OVER:
 			if key.keycode == KEY_SPACE or key.keycode == KEY_ENTER:
@@ -617,6 +662,11 @@ func _unhandled_input(event: InputEvent) -> void:
 # ---------------------------------------------------------------------------
 
 func _enter_main_menu(instant: bool = false) -> void:
+	if mouse_rps != null:
+		mouse_rps.deactivate(false)
+	if finger_grabber != null:
+		finger_grabber.enabled = false
+		finger_grabber.clear_all_loose_props(false)
 	if _has_active_run and _phase != Phase.MAIN_MENU and _phase != Phase.GAME_OVER:
 		_paused_phase = _phase if (_phase != Phase.RESOLVING and _phase != Phase.SHOP) else Phase.ANTE
 		_save_run_state()
@@ -1186,15 +1236,19 @@ func _enter_ring_pick() -> void:
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 		_phase = Phase.RING_PICK
+		player_left_hand.move_to_world_transform(Vector3(-0.08, 0.055, 0.25), Vector3(0.0, -0.08, 0.0))
+		player_left_hand.set_pose(HandController.Pose.INSPECT)
 		_update_ui()
 		dialogue_box.show_persistent_id("intro_ring_prompt", "IT WON'T BITE... THE CLEAVER MIGHT.")
 		return
 
 	_phase = Phase.RING_PICK
+	player_left_hand.move_to_world_transform(Vector3(-0.08, 0.055, 0.25), Vector3(0.0, -0.08, 0.0))
+	player_left_hand.set_pose(HandController.Pose.INSPECT)
 	_update_ui()
 	jewelry_box.open_lid(0.42)
 	camera_rig.set_focus_look(Vector3(-4.5, -10.5, 0.0), -4.0)
-	_show_callout("PICK YOUR RING", "LUCKY RING — REVEALS THE DEALER'S ODDS  •  CLICK RING OR [SPACE]", Color(1.0, 0.86, 0.42), 0.0)
+	_show_callout("LUCKY RING", "DRAG RING FROM BOX ONTO YOUR LEFT THUMB", Color(1.0, 0.86, 0.42), 0.0)
 
 
 func _on_equip_lucky_ring() -> void:
@@ -1425,7 +1479,7 @@ func _setup_round(round_number: int) -> void:
 	_save_run_state()
 	_update_ui()
 	var bo_text := "BEST OF %d" % (_wins_needed * 2 - 1)
-	_show_callout("ROUND %d" % _round_num, "%s  •  ANTE %d  •  QUOTA %d" % [bo_text, _ante_total_to_pay, _round_quota], Color(0.96, 0.88, 0.72), 1.9)
+	_show_callout("ANTE %d" % _ante_total_to_pay, "CLICK HAND TO CHOP  •  OR DRAG FROM JAR TO TRAY", Color(0.96, 0.88, 0.72), 2.1)
 
 
 func _get_quota_for_round(r: int) -> int:
@@ -1631,9 +1685,9 @@ func _begin_player_self_chop_selection() -> void:
 	_phase = Phase.PLAYER_CHOP_SELECT
 	_apply_chop_highlight()
 	_update_ui()
-	var sub := "HOVER / [A / D] AIM   •   CLICK / [SPACE] CHOP"
+	var sub := "HOVER & CLICK A FINGER TO CHOP"
 	if _ante_remaining > 1:
-		sub = "PAY %d MORE FINGERS   •   " % _ante_remaining + sub
+		sub = "ANTE %d MORE   •   " % _ante_remaining + sub
 	_show_callout("CHOOSE YOUR FINGER", sub, Color(1.0, 0.44, 0.34), 1.5)
 
 
@@ -1645,7 +1699,6 @@ func _cycle_chop_selection(dir: int) -> void:
 		return
 	_chop_selected_idx = new_idx
 	_apply_chop_highlight()
-	audio.play_finger_select_tick()
 	_update_ui()
 
 
@@ -1677,9 +1730,8 @@ func _on_confirm_player_chop() -> void:
 	var fname := _chop_candidates[_chop_selected_idx]
 	var chop_pt := player_left_hand.get_finger_chop_world_pos(fname)
 
-	_show_callout("CHOP", _format_finger_label(fname) + " INTO THE POT", Color(0.92, 0.30, 0.26), 0.78)
+	_show_callout("CHOP", _format_finger_label(fname) + " SEVERED", Color(0.92, 0.30, 0.26), 0.78)
 	await cleaver_rig.play_chop_windup_and_slam(chop_pt, false)
-	audio.play_finger_chop()
 
 	var res: Dictionary = player_left_hand.sever_specific_finger(fname)
 	var sever_pos: Vector3 = res.get("world_pos", chop_pt)
@@ -1706,25 +1758,34 @@ func _on_confirm_player_chop() -> void:
 	_trigger_screen_flash(Color(0.95, 0.12, 0.12), 0.72)
 	await _do_hit_stop(0.075)
 
-	_spawn_table_ante_finger(sever_pos, _anted_this_round, maxi(_ante_total_to_pay, 1))
-	_anted_this_round += 1
-	_ante_remaining = maxi(_ante_remaining - 1, 0)
-	_update_ui()
-	await get_tree().create_timer(0.32).timeout
+	# Spawn the freshly chopped finger as a REAL RigidBody3D hopping & tumbling onto the Chopping Block!
+	var pop_vel := Vector3(randf_range(-0.04, 0.04), 0.13, randf_range(-0.05, 0.02))
+	var pop_ang := Vector3(randf_range(-2.6, 2.6), randf_range(-3.0, 3.0), randf_range(-2.6, 2.6))
+	finger_grabber.spawn_loose_finger(sever_pos + Vector3(0.0, 0.022, -0.01), pop_vel, pop_ang, "chop")
 
-	await _continue_player_ante_payment()
+	# Pull hand & cleaver cleanly back so the player can grab the loose finger and drop it into the Pot Tray!
+	player_right_hand.detach_from_socket()
+	player_right_hand.return_to_home()
+	player_right_hand.set_pose(HandController.Pose.IDLE)
+	cleaver_rig.lift_after_chop()
+	player_left_hand.clear_finger_highlight()
+	player_left_hand.return_to_home()
+	player_left_hand.set_pose(HandController.Pose.REST_LEFT)
+	camera_rig.reset_focus()
+	await get_tree().create_timer(0.24).timeout
+
+	_phase = Phase.ANTE
+	_update_ui()
+	_show_callout("GRAB & ANTE", "DRAG YOUR FINGER INTO THE POT TRAY", Color(0.98, 0.86, 0.56), 1.6)
 
 
 func _spawn_table_ante_finger(from_world: Vector3, _slot_index: int, _total_slots: int) -> void:
 	# Every wagered or severed finger goes cleanly into the Pot Tray beside the Chopping Block!
 	pot_tray.add_finger_from_world(from_world)
-	_play_delayed_tray_thud(0.24)
 
 
-func _play_delayed_tray_thud(delay_sec: float) -> void:
-	await get_tree().create_timer(delay_sec).timeout
-	if is_inside_tree():
-		audio.play_finger_select_tick()
+func _play_delayed_tray_thud(_delay_sec: float) -> void:
+	pass
 
 
 func _clear_table_ante_meshes() -> void:
@@ -1734,6 +1795,8 @@ func _clear_table_ante_meshes() -> void:
 	_table_ante_nodes.clear()
 	if pot_tray != null:
 		pot_tray.reset_instant()
+	if finger_grabber != null:
+		finger_grabber.clear_all_loose_props(false)
 
 
 # ---------------------------------------------------------------------------
@@ -1815,61 +1878,59 @@ func _play_enemy_self_chop() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Phase 2: Crunchy Right-Hand Best-of-3 RPS Clashes (Winner Takes the Entire Pot!)
+# Phase 2: 100% Mouse-Driven RPS Throw (3 Pumps -> Slow-Mo Aim -> Whip Slam)
 # ---------------------------------------------------------------------------
 
-func _on_throw_selected(player_choice: ThrowChoice) -> void:
+func _on_mouse_rps_pump_beat(beat_index: int, _beat_word: String) -> void:
+	# Purely visual/physical beat impact pulse on desk tap (no SFX!)
+	_pulse_impact_light(Color(1.0, 0.84, 0.52), 0.75 + float(beat_index) * 0.35)
+
+
+func _on_mouse_rps_slow_mo() -> void:
+	_pulse_impact_light(Color(0.92, 0.88, 0.74), 1.45)
+
+
+func _on_mouse_rps_slammed(choice_index: int, slam_intensity: float) -> void:
 	if _phase != Phase.CHOOSE:
 		return
 	_phase = Phase.RESOLVING
 	_update_ui()
 
+	var player_choice: ThrowChoice = choice_index as ThrowChoice
 	var enemy_choice: ThrowChoice = _pick_enemy_throw()
-	camera_rig.set_focus_look(Vector3(-2.5, -2.5, 0.0), -3.2)
+	camera_rig.set_focus_look(Vector3(-2.8, -1.5, 0.0), -2.5)
 
-	var beat_labels := ["1", "2", "3"]
-	for beat in range(3):
-		player_right_hand.play_pump_beat(beat)
-		enemy_right_hand.play_pump_beat(beat)
-		_show_callout(beat_labels[beat], "", Color(0.95, 0.88, 0.72), 0.24)
-		await get_tree().create_timer(0.135 - float(beat) * 0.012).timeout
-
-		player_right_hand.play_pump_slam(beat)
-		enemy_right_hand.play_pump_slam(beat)
-		audio.play_rps_beat(beat)
-		camera_rig.add_trauma(0.18 + float(beat) * 0.07)
-		lamp_rig.add_impulse(0.45 + float(beat) * 0.2)
-		await get_tree().create_timer(0.115 - float(beat) * 0.01).timeout
-
-	player_right_hand.play_throw(int(player_choice))
 	enemy_right_hand.play_throw(int(enemy_choice))
-	camera_rig.add_trauma(0.55)
-	lamp_rig.add_impulse(1.05)
+
+	# Velocity-reactive slam crunch (hitstop, camera punch, lamp sway & flash scale with whip speed!)
+	var slam_trauma := mouse_rps.compute_slam_trauma(slam_intensity)
+	var slam_hitstop := mouse_rps.compute_hitstop_sec(slam_intensity)
+	var slam_lamp := lerpf(0.65, 1.65, slam_intensity)
+	var slam_light_scale := lerpf(0.75, 1.30, slam_intensity)
+
+	camera_rig.add_trauma(slam_trauma)
+	lamp_rig.add_impulse(slam_lamp)
 
 	var outcome := _evaluate_rps(player_choice, enemy_choice)
-	audio.play_rps_finale(outcome)
-	var detail_str := "%s  VS  %s" % [CHOICE_NAMES[int(player_choice)], CHOICE_NAMES[int(enemy_choice)]]
-
 	if outcome == 1:
-		_pulse_impact_light(Color(1.0, 0.86, 0.42), 4.2)
-		_trigger_screen_flash(Color(1.0, 0.84, 0.40), 0.40)
+		_pulse_impact_light(Color(1.0, 0.86, 0.42), 4.2 * slam_light_scale)
+		_trigger_screen_flash(Color(1.0, 0.84, 0.40), clampf(0.32 + slam_intensity * 0.24, 0.0, 0.75))
 	elif outcome == -1:
-		_pulse_impact_light(Color(1.0, 0.16, 0.14), 4.6)
-		_trigger_screen_flash(Color(0.96, 0.12, 0.12), 0.65)
+		_pulse_impact_light(Color(1.0, 0.16, 0.14), 4.6 * slam_light_scale)
+		_trigger_screen_flash(Color(0.96, 0.12, 0.12), clampf(0.48 + slam_intensity * 0.28, 0.0, 0.85))
 	else:
-		_pulse_impact_light(Color(0.85, 0.88, 0.92), 2.5)
-		_trigger_screen_flash(Color(0.85, 0.85, 0.90), 0.22)
+		_pulse_impact_light(Color(0.85, 0.88, 0.92), 2.5 * slam_light_scale)
+		_trigger_screen_flash(Color(0.85, 0.85, 0.90), clampf(0.18 + slam_intensity * 0.16, 0.0, 0.45))
 
-	await _do_hit_stop(0.072)
+	await _do_hit_stop(slam_hitstop)
 
 	if outcome == 1:
 		_player_score += 1
 		if flap_board != null:
 			flap_board.set_score(_player_score, _enemy_score, false)
-		audio.play_flap_flip()
 		player_right_hand.play_win_punch()
 		enemy_right_hand.play_hit_recoil()
-		camera_rig.add_trauma(0.45)
+		camera_rig.add_trauma(0.28 + slam_intensity * 0.25)
 		if smoke_callout != null:
 			smoke_callout.show_outcome("WIN", Color(0.96, 0.88, 0.62, 1.0))
 
@@ -1877,17 +1938,16 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 		_enemy_score += 1
 		if flap_board != null:
 			flap_board.set_score(_player_score, _enemy_score, false)
-		audio.play_flap_flip()
 		player_right_hand.play_hit_recoil()
 		enemy_right_hand.play_win_punch()
-		camera_rig.add_trauma(0.68)
+		camera_rig.add_trauma(0.44 + slam_intensity * 0.30)
 		if smoke_callout != null:
 			smoke_callout.show_outcome("LOSE", Color(0.92, 0.40, 0.34, 1.0))
 
 	else:
 		player_right_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
 		enemy_right_hand.trigger_flash(Color(0.9, 0.9, 0.95), 0.35)
-		camera_rig.add_trauma(0.32)
+		camera_rig.add_trauma(0.26 + slam_intensity * 0.16)
 		if smoke_callout != null:
 			smoke_callout.show_outcome("TIE", Color(0.86, 0.84, 0.80, 1.0))
 
@@ -1897,6 +1957,166 @@ func _on_throw_selected(player_choice: ThrowChoice) -> void:
 		await _begin_tie_chop_sequence()
 	else:
 		await _after_clash_continue()
+
+
+# ---------------------------------------------------------------------------
+# Tactile Physics Grabber Callbacks (Jar Pluck, Ante Drop, Magnetic Stump/Ring Snap, Roll-Off Loss)
+# ---------------------------------------------------------------------------
+
+func _on_grabber_finger_plucked_from_jar(_prop: GrabbableProp) -> void:
+	if _jar_count > 0:
+		_jar_count -= 1
+		finger_jar.pop_one_finger_instant()
+	if _intro_tutorial_active and _phase == Phase.ANTE:
+		dialogue_box.hide_dialogue()
+		_clear_tutorial_focus(false)
+	_update_ui()
+
+
+func _on_grabber_ring_plucked_from_box(_prop: GrabbableProp) -> void:
+	if _intro_tutorial_active and _phase == Phase.RING_PICK:
+		dialogue_box.hide_dialogue()
+		_clear_tutorial_focus(false)
+	# Lift Left Hand into the warm spotlight so the Thumb ring socket is super clear!
+	player_left_hand.move_to_world_transform(Vector3(-0.04, 0.068, 0.22), Vector3(0.0, -0.06, 0.0))
+	player_left_hand.set_pose(HandController.Pose.INSPECT)
+	camera_rig.set_focus_look(Vector3(-4.0, 1.0, 0.0), -3.5)
+
+
+func _on_grabber_finger_snapped_to_stump(_prop: GrabbableProp, finger_name: String) -> void:
+	var res: Dictionary = player_left_hand.reattach_specific_finger(finger_name)
+	if res.get("reattached", false):
+		camera_rig.add_trauma(0.24)
+		lamp_rig.add_impulse(0.36)
+		_pulse_impact_light(Color(0.96, 0.45, 0.32), 0.95)
+		_show_callout(
+			"REATTACHED " + _format_finger_label(String(res["name"])),
+			"LEFT HAND %d / 5" % player_left_hand.get_attached_count(),
+			Color(0.94, 0.86, 0.66),
+			0.95
+		)
+	if _can_equip_ring_now():
+		jewelry_box.open_lid(0.32)
+	_save_run_state()
+	_update_ui()
+
+
+func _on_grabber_finger_anted(_prop: GrabbableProp) -> void:
+	if _phase != Phase.ANTE or _ante_remaining <= 0:
+		return
+	if _intro_tutorial_active:
+		dialogue_box.hide_dialogue()
+		_clear_tutorial_focus(false)
+
+	_anted_this_round += 1
+	_ante_remaining = maxi(_ante_remaining - 1, 0)
+	camera_rig.add_trauma(0.18)
+	_pulse_impact_light(Color(1.0, 0.80, 0.36), 1.4)
+	_update_ui()
+
+	if _ante_remaining <= 0:
+		_phase = Phase.RESOLVING
+		_update_ui()
+		await get_tree().create_timer(0.36).timeout
+		await _continue_player_ante_payment()
+	else:
+		var plural := "FINGER" if _ante_remaining == 1 else "FINGERS"
+		_show_callout("ANTE %d MORE %s" % [_ante_remaining, plural], "CLICK HAND TO CHOP  •  OR DRAG FROM JAR", Color(0.96, 0.88, 0.72), 1.4)
+
+
+func _on_grabber_finger_returned_to_jar(_prop: GrabbableProp) -> void:
+	_jar_count += 1
+	finger_jar.drop_finger(0.0)
+	_update_ui()
+
+
+func _on_grabber_ring_snapped_to_thumb(_prop: GrabbableProp) -> void:
+	var from_ring_pick := (_phase == Phase.RING_PICK)
+	_phase = Phase.RESOLVING
+	_lucky_ring_equipped = true
+	player_left_hand.equip_lucky_ring(true)
+	jewelry_box.close_lid(0.30)
+	camera_rig.add_trauma(0.22)
+	_pulse_impact_light(Color(1.0, 0.86, 0.38), 1.8)
+	_update_ui()
+
+	diegetic_odds.set_probabilities(_enemy_probs)
+	diegetic_odds.set_active(true, false)
+	if not _intro_tutorial_active:
+		_show_callout("LUCKY RING EQUIPPED", "DEALER'S ODDS REVEALED  •  PROTECT YOUR THUMB", Color(1.0, 0.88, 0.44), 1.45)
+	await get_tree().create_timer(0.36).timeout
+
+	if from_ring_pick and _intro_tutorial_active:
+		# Beat 2a: Tilt up onto floating 3D RPS Odds with soft golden backlight halo
+		_set_tutorial_focus(
+			diegetic_odds.global_position + Vector3(0.0, 0.02, -0.14),
+			Color(1.0, 0.80, 0.36),
+			1.55,
+			Vector3(6.5, 0.0, 0.0),
+			-9.5,
+			0.56
+		)
+		await get_tree().create_timer(0.36).timeout
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_id("intro_odds_1", "EVERY PLAYER HERE HAS A LEAN.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+
+		# Beat 2b: Tilt down onto Player's Left Hand & Thumb with warm amber glow behind it
+		var inspect_hand_pos := Vector3(-0.04, 0.072, 0.22)
+		player_left_hand.move_to_world_transform(inspect_hand_pos, Vector3(0.0, -0.06, 0.0))
+		player_left_hand.set_pose(HandController.Pose.INSPECT)
+		_set_tutorial_focus(
+			inspect_hand_pos + Vector3(0.0, 0.05, -0.11),
+			Color(1.0, 0.72, 0.30),
+			1.35,
+			Vector3(-18.5, 5.5, 0.0),
+			-9.0,
+			0.36
+		)
+		await get_tree().create_timer(0.36).timeout
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_id("intro_thumb_1", "A RING ONLY SERVES ATTACHED FLESH.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+
+		dialogue_box.hide_dialogue()
+		_clear_tutorial_focus(true)
+		await get_tree().create_timer(0.22).timeout
+		_setup_round(1)
+	elif from_ring_pick:
+		_setup_round(1)
+	else:
+		player_left_hand.move_to_world_transform(Vector3(-0.10, 0.06, 0.24), Vector3(0.0, -0.12, 0.0))
+		player_left_hand.set_pose(HandController.Pose.INSPECT)
+		camera_rig.set_focus_look(Vector3(-5.0, 3.5, 0.0), -2.5)
+		_phase = Phase.BETWEEN_ROUNDS
+		_save_run_state()
+		_update_ui()
+
+
+func _on_grabber_finger_lost_off_desk(_prop: GrabbableProp) -> void:
+	# Genuine physical comedy: fumbled finger rolled off the desk edge into the dark abyss!
+	camera_rig.add_trauma(0.28)
+	_trigger_screen_flash(Color(0.90, 0.14, 0.12), 0.30)
+	_show_callout("FINGER LOST!", "IT ROLLED OFF THE DESK", Color(1.0, 0.42, 0.30), 1.4)
+	_update_ui()
+
+	# Prevent softlock if player somehow lost their very last finger off the desk!
+	if _phase == Phase.ANTE and _ante_remaining > 0:
+		var total_left := player_left_hand.get_attached_count() + _jar_count + finger_grabber.get_loose_finger_count()
+		if total_left <= 0:
+			_enter_game_over()
+
+
+func _on_grabber_ring_lost_off_desk(_prop: GrabbableProp) -> void:
+	# Return dropped ring back to the open Jewelry Box so tutorial / ring equip never softlocks
+	jewelry_box.set_ring_in_box(true)
+	jewelry_box.open_lid(0.24)
+	_show_callout("RING DROPPED", "RETURNED TO JEWELRY BOX", Color(1.0, 0.80, 0.38), 1.15)
+	_update_ui()
 
 
 # ---------------------------------------------------------------------------
@@ -1956,7 +2176,7 @@ func _begin_tie_chop_sequence() -> void:
 	_phase = Phase.TIE_CHOP_ENEMY_SELECT
 	_apply_chop_highlight()
 	_update_ui()
-	_show_callout("CHOOSE DEALER'S FINGER", "HOVER / [A / D] AIM   •   CLICK / [SPACE] CHOP INTO POT", Color(1.0, 0.82, 0.34), 1.6)
+	_show_callout("CHOOSE DEALER'S FINGER", "HOVER & CLICK DEALER'S FINGER TO CHOP", Color(1.0, 0.82, 0.34), 1.6)
 
 
 func _on_confirm_tie_enemy_chop() -> void:
@@ -2182,6 +2402,8 @@ func _enter_between_rounds() -> void:
 	if _can_equip_ring_now():
 		jewelry_box.open_lid(0.32)
 	_update_ui()
+	if player_left_hand.get_missing_count() > 0 and _jar_count > 0:
+		_show_callout("REATTACH", "DRAG FINGERS FROM JAR ONTO MISSING STUMPS", Color(0.95, 0.86, 0.64), 2.4)
 
 
 func _on_reattach_pressed() -> void:
@@ -2517,8 +2739,10 @@ func _format_finger_label(fname: String) -> String:
 
 
 func _update_ui() -> void:
+	_sync_tactile_controllers()
+
 	if _phase == Phase.SHOP:
-		round_label.text = "MERCHANT  •  SPEND FINGERS"
+		round_label.text = "MERCHANT  •  CLICK WARES TO BUY"
 	else:
 		var match_slot := mini(_bo3_in_cycle + (0 if _phase == Phase.BETWEEN_ROUNDS else 1), 3)
 		round_label.text = "BO3  %d / 3  •  MATCH %d" % [maxi(match_slot, 1), _round_num]
@@ -2532,60 +2756,28 @@ func _update_ui() -> void:
 		jar_label.text = "JAR %d  •  HAND %d/5" % [_jar_count, player_left_hand.get_attached_count()]
 	jar_label.modulate = Color(0.92, 0.84, 0.66)
 
-	ring_pick_panel.visible = (_phase == Phase.RING_PICK)
-	ante_panel.visible = (_phase == Phase.ANTE)
-	rps_panel.visible = (_phase == Phase.CHOOSE)
-	chop_panel.visible = (_phase == Phase.PLAYER_CHOP_SELECT or _phase == Phase.TIE_CHOP_ENEMY_SELECT)
+	# 100% mouse-driven gameplay: hide all RPS/Ante/Chop/Reattach/Ring/Shop-item action buttons!
+	# Keep Spacebar / button strictly for simple Continue / Leave Shop / Play Again.
+	ring_pick_panel.visible = false
+	ante_panel.visible = false
+	rps_panel.visible = false
+	chop_panel.visible = false
 	between_panel.visible = (_phase == Phase.BETWEEN_ROUNDS)
 	shop_panel.visible = (_phase == Phase.SHOP)
 	gameover_panel.visible = (_phase == Phase.GAME_OVER)
 
-	if _phase == Phase.ANTE:
-		var left_count := player_left_hand.get_attached_count()
-		var rem_tag := " (%d LEFT)" % _ante_remaining if _ante_remaining > 1 else ""
-		ante_button.disabled = (left_count <= 0)
-		ante_button.text = "[SPACE] CHOP OWN FINGER%s" % rem_tag
-		ante_jar_button.disabled = (_jar_count <= 0)
-		ante_jar_button.text = "[J] ANTE FROM JAR (%d)" % _jar_count
-
-	elif _phase == Phase.PLAYER_CHOP_SELECT and not _chop_candidates.is_empty():
-		var raw_name := _chop_candidates[_chop_selected_idx]
-		var target_label := _format_finger_label(raw_name)
-		if raw_name.to_upper() == "THUMB" and _lucky_ring_equipped:
-			chop_confirm_button.text = "[SPACE] CHOP THUMB (LOSES LUCKY RING!)"
-		else:
-			chop_confirm_button.text = "[SPACE] CHOP %s" % target_label
-
-	elif _phase == Phase.TIE_CHOP_ENEMY_SELECT and not _chop_candidates.is_empty():
-		var foe_label := _format_finger_label(_chop_candidates[_chop_selected_idx])
-		chop_confirm_button.text = "[SPACE] CHOP DEALER'S %s INTO POT" % foe_label
-
-	elif _phase == Phase.BETWEEN_ROUNDS:
-		var missing: int = player_left_hand.get_missing_count()
-		reattach_button.visible = (missing > 0)
-		reattach_button.disabled = (_jar_count <= 0)
-		if missing > 0:
-			reattach_button.text = "[R] REATTACH L-HAND (%d/5)" % player_left_hand.get_attached_count()
-		reequip_ring_button.visible = _can_equip_ring_now()
-
+	if _phase == Phase.BETWEEN_ROUNDS:
+		reattach_button.visible = false
+		reequip_ring_button.visible = false
 		if _bo3_in_cycle >= 3:
-			continue_button.text = "[SPACE] VISIT MERCHANT (SHOP)"
+			continue_button.text = "[SPACE] VISIT MERCHANT"
 		else:
 			continue_button.text = "[SPACE] NEXT OPPONENT (%d/3)" % (_bo3_in_cycle + 1)
 
-	elif _phase == Phase.SHOP and merchant_rig != null:
-		var shop_btns: Array[Button] = [shop_item1_button, shop_item2_button, shop_item3_button]
-		for i in range(shop_btns.size()):
-			var info: Dictionary = merchant_rig.get_item_info(i)
-			var avail := merchant_rig.is_item_available(i)
-			var cost: int = int(info.get("cost", 1))
-			var iname: String = String(info.get("name", "ITEM"))
-			if not avail:
-				shop_btns[i].text = "[%d] SOLD" % (i + 1)
-				shop_btns[i].disabled = true
-			else:
-				shop_btns[i].text = "[%d] %s (%d)" % [i + 1, iname, cost]
-				shop_btns[i].disabled = (_shop_buying or _jar_count < cost)
+	elif _phase == Phase.SHOP:
+		shop_item1_button.visible = false
+		shop_item2_button.visible = false
+		shop_item3_button.visible = false
 		leave_shop_button.disabled = _shop_buying
 
 
@@ -2641,6 +2833,10 @@ func _pulse_impact_light(color: Color, energy: float) -> void:
 func _dev_trigger_player_chop() -> void:
 	if _phase == Phase.RESOLVING:
 		return
+	_intro_tutorial_active = false
+	if dialogue_box != null:
+		dialogue_box.hide_dialogue()
+	_clear_tutorial_focus(false)
 	if player_left_hand.get_attached_count() <= 0:
 		player_left_hand.restore_all_fingers()
 	_ante_total_to_pay = 1
@@ -2653,6 +2849,10 @@ func _dev_trigger_player_chop() -> void:
 func _dev_trigger_enemy_chop() -> void:
 	if _phase == Phase.RESOLVING:
 		return
+	_intro_tutorial_active = false
+	if dialogue_box != null:
+		dialogue_box.hide_dialogue()
+	_clear_tutorial_focus(false)
 	_phase = Phase.RESOLVING
 	_update_ui()
 	await _play_enemy_self_chop()

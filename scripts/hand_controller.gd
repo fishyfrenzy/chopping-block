@@ -58,6 +58,10 @@ var _target_model_pos: Vector3 = Vector3.ZERO
 var _target_model_rot: Vector3 = Vector3.ZERO
 var _impulse_pos: Vector3 = Vector3.ZERO
 var _impulse_rot: Vector3 = Vector3.ZERO
+var _direct_pos_offset: Vector3 = Vector3.ZERO
+var _direct_rot_offset: Vector3 = Vector3.ZERO
+var use_unscaled_time: bool = false
+var _last_tick_usec: int = 0
 var _flash_amount: float = 0.0
 var _flash_color: Color = Color.WHITE
 var _idle_drum_cooldown: float = 2.5
@@ -66,6 +70,7 @@ var _idle_drum_sequence: Array[String] = []
 
 
 func _ready() -> void:
+	_last_tick_usec = Time.get_ticks_usec()
 	_home_pos = global_position
 	_home_basis = global_transform.basis.orthonormalized()
 	_base_scale = scale
@@ -186,6 +191,21 @@ func return_to_home() -> void:
 	_attached_socket = null
 	_target_world_pos = _home_pos
 	_target_world_basis = _home_basis
+
+
+func get_home_pos() -> Vector3:
+	return _home_pos
+
+
+func set_direct_mouse_offset(pos_offset: Vector3, rot_offset: Vector3) -> void:
+	_direct_pos_offset = pos_offset
+	_direct_rot_offset = rot_offset
+
+
+func clear_direct_mouse_offset() -> void:
+	_direct_pos_offset = Vector3.ZERO
+	_direct_rot_offset = Vector3.ZERO
+	use_unscaled_time = false
 
 
 func set_pose(pose: Pose) -> void:
@@ -455,6 +475,35 @@ func reattach_finger() -> Dictionary:
 	return {"reattached": true, "name": fname}
 
 
+func get_missing_fingers() -> Array[String]:
+	var missing: Array[String] = []
+	for fname in FINGER_ORDER:
+		if not _attached.get(fname, false):
+			missing.append(fname)
+	return missing
+
+
+func reattach_specific_finger(fname: String) -> Dictionary:
+	if not _attached.has(fname) or _attached.get(fname, false):
+		return {"reattached": false, "name": ""}
+
+	_attached[fname] = true
+	_severed_stack.erase(fname)
+	_finger_pop_scale[fname] = 1.24
+	var fnode := _finger_nodes.get(fname) as Node3D
+	var snode := _stump_nodes.get(fname) as Node3D
+	if fnode != null:
+		fnode.visible = true
+		fnode.scale = Vector3.ONE * 1.24
+	if snode != null:
+		snode.visible = false
+
+	_impulse_pos += Vector3(0.0, -0.022, -0.018)
+	_impulse_rot += Vector3(deg_to_rad(-8.5), 0.0, deg_to_rad(5.5))
+	trigger_flash(Color(0.95, 0.42, 0.28), 0.30)
+	return {"reattached": true, "name": fname}
+
+
 func restore_all_fingers() -> void:
 	clear_finger_highlight()
 	_severed_stack.clear()
@@ -602,17 +651,22 @@ func _get_finger_target_angles(fname: String) -> Dictionary:
 
 
 func _process(delta: float) -> void:
-	_time += delta
+	var now_usec := Time.get_ticks_usec()
+	var real_dt := clampf(float(now_usec - _last_tick_usec) * 0.000001, 0.001, 0.05) if _last_tick_usec > 0 else delta
+	_last_tick_usec = now_usec
+	var eff_delta := real_dt if use_unscaled_time else delta
+	_time += eff_delta
 
 	if _attached_socket != null and is_instance_valid(_attached_socket):
-		var st := clampf(delta * 26.0, 0.0, 1.0)
+		var st := clampf(eff_delta * 26.0, 0.0, 1.0)
 		var target_basis := _attached_socket.global_transform.basis.orthonormalized()
 		var cur_basis := global_transform.basis.orthonormalized()
 		var blended_basis := cur_basis.slerp(target_basis, st)
 		var new_pos := global_position.lerp(_attached_socket.global_position, st)
 		global_transform = Transform3D(blended_basis.scaled(_base_scale), new_pos)
 	else:
-		var wt := clampf(delta * 10.5, 0.0, 1.0)
+		var follow_spd := 24.0 if use_unscaled_time else 10.5
+		var wt := clampf(eff_delta * follow_spd, 0.0, 1.0)
 		var cur_basis := global_transform.basis.orthonormalized()
 		var blended_basis := cur_basis.slerp(_target_world_basis, wt)
 		var new_pos := global_position.lerp(_target_world_pos, wt)
@@ -708,10 +762,11 @@ func _process(delta: float) -> void:
 					BloodFX.spawn_ambient_stump_spurt(snode)
 					_impulse_pos += Vector3(0.0, 0.0035, 0.003)
 
-	var desired_pos := _target_model_pos + _impulse_pos + Vector3(breath_x, breath_y, breath_z)
-	var desired_rot := _target_model_rot + _impulse_rot + Vector3(idle_pitch, idle_yaw, idle_roll)
+	var desired_pos := _target_model_pos + _impulse_pos + _direct_pos_offset + Vector3(breath_x, breath_y, breath_z)
+	var desired_rot := _target_model_rot + _impulse_rot + _direct_rot_offset + Vector3(idle_pitch, idle_yaw, idle_roll)
 
-	var t := clampf(delta * pose_snap_speed, 0.0, 1.0)
+	var snap_spd := pose_snap_speed * (1.45 if use_unscaled_time else 1.0)
+	var t := clampf(eff_delta * snap_spd, 0.0, 1.0)
 	model_root.position = model_root.position.lerp(desired_pos, t)
 	model_root.rotation = model_root.rotation.lerp(desired_rot, t)
 

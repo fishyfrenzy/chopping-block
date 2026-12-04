@@ -10,6 +10,11 @@ const SEVERED_FINGER_SCENE := preload("res://scenes/severed_finger_body.tscn")
 
 var _jar_fingers: Array[RigidBody3D] = []
 var _drop_serial: int = 0
+var _mouth_ring: MeshInstance3D = null
+var _mouth_ring_mat: StandardMaterial3D = null
+var _jar_hl_active: bool = false
+var _jar_hl_strong: bool = false
+var _time: float = 0.0
 
 
 func _ready() -> void:
@@ -27,6 +32,50 @@ func _ready() -> void:
 		lid_node.visible = false
 	_build_grounded_base_visuals()
 	_build_hollow_jar_collider()
+	_build_mouth_highlight_ring()
+
+
+func _process(delta: float) -> void:
+	_time += delta
+	if _mouth_ring != null and _mouth_ring_mat != null:
+		_mouth_ring.visible = _jar_hl_active
+		if _jar_hl_active:
+			var base_a := 0.85 if _jar_hl_strong else 0.36
+			var pulse := 0.5 + 0.5 * sin(_time * (8.0 if _jar_hl_strong else 3.4))
+			var col := Color(1.0, 0.90, 0.46) if _jar_hl_strong else Color(0.95, 0.78, 0.42)
+			_mouth_ring_mat.albedo_color = Color(col.r, col.g, col.b, clampf(base_a + pulse * 0.18, 0.0, 1.0))
+
+
+func _build_mouth_highlight_ring() -> void:
+	_mouth_ring_mat = StandardMaterial3D.new()
+	_mouth_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_mouth_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_mouth_ring_mat.albedo_color = Color(1.0, 0.84, 0.44, 0.55)
+	_mouth_ring_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	_mouth_ring = MeshInstance3D.new()
+	var tm := TorusMesh.new()
+	tm.inner_radius = 0.056
+	tm.outer_radius = 0.064
+	tm.rings = 16
+	tm.ring_segments = 6
+	_mouth_ring.mesh = tm
+	_mouth_ring.material_override = _mouth_ring_mat
+	_mouth_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_mouth_ring.position = Vector3(0.0, 0.214, 0.0)
+	_mouth_ring.visible = false
+	add_child(_mouth_ring)
+
+
+func set_grab_highlight(active: bool, strong: bool = false) -> void:
+	_jar_hl_active = active
+	_jar_hl_strong = strong
+
+
+func get_mouth_world_pos() -> Vector3:
+	if drop_point != null:
+		return drop_point.global_position
+	return global_position + Vector3(0.0, 0.23, 0.0)
 
 
 func _build_grounded_base_visuals() -> void:
@@ -197,7 +246,25 @@ func drop_finger(delay_sec: float = 0.0) -> void:
 		randf_range(-4.5, 4.5),
 		randf_range(-4.5, 4.5)
 	)
+	if body is GrabbableProp:
+		(body as GrabbableProp).in_jar = true
 	_jar_fingers.append(body)
+
+
+func pop_one_finger_instant() -> bool:
+	_jar_fingers = _jar_fingers.filter(func(b): return is_instance_valid(b))
+	if _jar_fingers.is_empty():
+		return false
+	var top_idx := 0
+	var best_y := -999.0
+	for i in range(_jar_fingers.size()):
+		if _jar_fingers[i].global_position.y > best_y:
+			best_y = _jar_fingers[i].global_position.y
+			top_idx = i
+	var body := _jar_fingers[top_idx]
+	_jar_fingers.remove_at(top_idx)
+	body.queue_free()
+	return true
 
 
 func pop_one_finger() -> bool:

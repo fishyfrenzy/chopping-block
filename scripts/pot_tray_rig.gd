@@ -19,14 +19,23 @@ var contact_shadow: MeshInstance3D
 
 var _shadow_mat: StandardMaterial3D
 var _pot_fingers: Array[Node3D] = []
+var _physical_pot_fingers: Array[RigidBody3D] = []
 var _active_tweens: Array[Tween] = []
+var _ante_glow_root: Node3D = null
+var _ante_glow_mat: StandardMaterial3D = null
+var _ante_highlight_active: bool = false
+var _ante_highlight_strong: bool = false
+var _time: float = 0.0
 
 
 func _ready() -> void:
 	_build_tray_visuals()
+	_build_tray_colliders()
+	_build_ante_glow_frame()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_time += delta
 	if contact_shadow != null and tray_body != null and _shadow_mat != null:
 		# Keep shadow grounded on desk while tracking horizontal slide & fading out when lifted
 		contact_shadow.position.x = tray_body.position.x
@@ -34,6 +43,14 @@ func _process(_delta: float) -> void:
 		contact_shadow.rotation.y = tray_body.rotation.y
 		var lift := clampf(tray_body.position.y / 0.12, 0.0, 1.0)
 		_shadow_mat.albedo_color.a = lerpf(0.62, 0.0, lift)
+
+	if _ante_glow_root != null and _ante_glow_mat != null:
+		_ante_glow_root.visible = _ante_highlight_active
+		if _ante_highlight_active:
+			var base_a := 0.88 if _ante_highlight_strong else 0.34
+			var pulse := 0.5 + 0.5 * sin(_time * (8.5 if _ante_highlight_strong else 3.6))
+			var col := Color(1.0, 0.90, 0.44) if _ante_highlight_strong else Color(0.96, 0.68, 0.30)
+			_ante_glow_mat.albedo_color = Color(col.r, col.g, col.b, clampf(base_a + pulse * 0.22, 0.0, 1.0))
 
 
 func _build_tray_visuals() -> void:
@@ -189,10 +206,87 @@ func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material) -> MeshI
 	return mi
 
 
+func _build_tray_colliders() -> void:
+	if tray_body == null:
+		return
+	var sb := StaticBody3D.new()
+	sb.name = "TrayCollider"
+	tray_body.add_child(sb)
+
+	# Thick felt floor slab (top at y = 0.011) so dropped RigidBody3D fingers never tunnel!
+	_add_collider_box(sb, Vector3(TRAY_W, 0.060, TRAY_D), Vector3(0.0, -0.019, 0.0))
+
+	# 4 perimeter rails (slightly beveled inward wall thickness so dropped fingers stay cleanly cradled)
+	var rail_y := 0.005 + WALL_H * 0.5
+	var inner_d := TRAY_D - WALL_T * 2.0
+	_add_collider_box(sb, Vector3(TRAY_W, WALL_H + 0.004, WALL_T), Vector3(0.0, rail_y, (TRAY_D - WALL_T) * 0.5))
+	_add_collider_box(sb, Vector3(TRAY_W, WALL_H + 0.004, WALL_T), Vector3(0.0, rail_y, -(TRAY_D - WALL_T) * 0.5))
+	_add_collider_box(sb, Vector3(WALL_T, WALL_H + 0.004, inner_d), Vector3((TRAY_W - WALL_T) * 0.5, rail_y, 0.0))
+	_add_collider_box(sb, Vector3(WALL_T, WALL_H + 0.004, inner_d), Vector3(-(TRAY_W - WALL_T) * 0.5, rail_y, 0.0))
+
+
+func _add_collider_box(parent: StaticBody3D, sz: Vector3, pos: Vector3) -> void:
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = sz
+	cs.shape = bs
+	cs.position = pos
+	parent.add_child(cs)
+
+
+func _build_ante_glow_frame() -> void:
+	if tray_body == null:
+		return
+	_ante_glow_root = Node3D.new()
+	_ante_glow_root.name = "AnteGlowFrame"
+	_ante_glow_root.visible = false
+	tray_body.add_child(_ante_glow_root)
+
+	_ante_glow_mat = StandardMaterial3D.new()
+	_ante_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ante_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ante_glow_mat.albedo_color = Color(1.0, 0.80, 0.36, 0.55)
+	_ante_glow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var y := 0.005 + WALL_H + 0.0045
+	var t := 0.005
+	var h := 0.0022
+	_add_box(_ante_glow_root, Vector3(TRAY_W + 0.006, h, t), Vector3(0.0, y, TRAY_D * 0.5), _ante_glow_mat)
+	_add_box(_ante_glow_root, Vector3(TRAY_W + 0.006, h, t), Vector3(0.0, y, -TRAY_D * 0.5), _ante_glow_mat)
+	_add_box(_ante_glow_root, Vector3(t, h, TRAY_D + 0.006), Vector3(TRAY_W * 0.5, y, 0.0), _ante_glow_mat)
+	_add_box(_ante_glow_root, Vector3(t, h, TRAY_D + 0.006), Vector3(-TRAY_W * 0.5, y, 0.0), _ante_glow_mat)
+
+
+func set_ante_highlight(active: bool, strong: bool = false) -> void:
+	_ante_highlight_active = active
+	_ante_highlight_strong = strong
+
+
+func is_point_in_tray_bounds(world_pos: Vector3, margin: float = 0.012) -> bool:
+	if tray_body == null:
+		return false
+	var lp := tray_body.to_local(world_pos)
+	var half_w := (TRAY_W - WALL_T) * 0.5 + margin
+	var half_d := (TRAY_D - WALL_T) * 0.5 + margin
+	return absf(lp.x) <= half_w and absf(lp.z) <= half_d and lp.y >= -0.015 and lp.y <= 0.14
+
+
+func register_physical_finger(body: RigidBody3D) -> bool:
+	if body == null or not is_instance_valid(body):
+		return false
+	if _physical_pot_fingers.has(body):
+		return false
+	_physical_pot_fingers.append(body)
+	return true
+
+
 func get_finger_count() -> int:
 	var alive := 0
 	for n in _pot_fingers:
 		if is_instance_valid(n):
+			alive += 1
+	for b in _physical_pot_fingers:
+		if is_instance_valid(b):
 			alive += 1
 	return alive
 
@@ -213,7 +307,7 @@ func add_finger_from_world(from_world: Vector3) -> void:
 	inst.position = start_local
 	inst.rotation = Vector3(randf_range(-0.4, 0.4), randf_range(0.0, TAU), randf_range(-0.3, 0.3))
 
-	var idx := _pot_fingers.size()
+	var idx := get_finger_count()
 	_pot_fingers.append(inst)
 
 	# Neat natural scatter safely inside the felt bed (stacks slightly if > 5 fingers in the pot)
@@ -255,6 +349,10 @@ func clear_fingers() -> void:
 		if is_instance_valid(n):
 			n.queue_free()
 	_pot_fingers.clear()
+	for b in _physical_pot_fingers:
+		if is_instance_valid(b):
+			b.queue_free()
+	_physical_pot_fingers.clear()
 	if fingers_container != null:
 		for ch in fingers_container.get_children():
 			if is_instance_valid(ch):
@@ -263,18 +361,37 @@ func clear_fingers() -> void:
 
 func reset_instant() -> void:
 	clear_fingers()
+	set_ante_highlight(false, false)
 	if tray_body != null:
 		tray_body.position = Vector3.ZERO
 		tray_body.rotation = Vector3.ZERO
 
 
-func play_dump_into_jar(jar: FingerJarRig, carrier_hand: HandController, on_finger_dropped: Callable) -> void:
-	var fingers_to_dump: Array[Node3D] = []
+func _collect_all_fingers_for_dump() -> Array[Node3D]:
+	var out: Array[Node3D] = []
 	for n in _pot_fingers:
 		if is_instance_valid(n):
-			fingers_to_dump.append(n)
+			out.append(n)
 	_pot_fingers.clear()
 
+	# Freeze & reparent physical RigidBody3D ante fingers cleanly into the moving tray for pouring!
+	for b in _physical_pot_fingers:
+		if is_instance_valid(b):
+			b.freeze = true
+			b.collision_layer = 0
+			b.collision_mask = 0
+			var wxf := b.global_transform
+			if b.get_parent() != null:
+				b.get_parent().remove_child(b)
+			fingers_container.add_child(b)
+			b.global_transform = wxf
+			out.append(b)
+	_physical_pot_fingers.clear()
+	return out
+
+
+func play_dump_into_jar(jar: FingerJarRig, carrier_hand: HandController, on_finger_dropped: Callable) -> void:
+	var fingers_to_dump := _collect_all_fingers_for_dump()
 	if fingers_to_dump.is_empty():
 		return
 
@@ -338,11 +455,7 @@ func play_dump_into_jar(jar: FingerJarRig, carrier_hand: HandController, on_fing
 
 
 func play_enemy_steal_and_dump(enemy_hand: HandController, on_dump_start: Callable) -> void:
-	var fingers_to_dump: Array[Node3D] = []
-	for n in _pot_fingers:
-		if is_instance_valid(n):
-			fingers_to_dump.append(n)
-	_pot_fingers.clear()
+	var fingers_to_dump := _collect_all_fingers_for_dump()
 
 	# 1. Enemy reaches across and grips the back rim of the Pot Tray
 	enemy_hand.set_pose(HandController.Pose.GRAB_PIN)

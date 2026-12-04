@@ -25,7 +25,11 @@ var _menu_rot: Vector3 = Vector3(deg_to_rad(-82.0), 0.0, deg_to_rad(3.5))
 var _menu_fov: float = 45.0
 
 
+var _last_tick_usec: int = 0
+
+
 func _ready() -> void:
+	_last_tick_usec = Time.get_ticks_usec()
 	_base_pos = position
 	_base_rot = rotation
 	_base_fov = fov
@@ -68,15 +72,20 @@ func set_base_y(new_y: float) -> void:
 
 
 func _process(delta: float) -> void:
-	_time += delta
-	_trauma = maxf(_trauma - trauma_decay * delta, 0.0)
+	var now_usec := Time.get_ticks_usec()
+	var real_dt := clampf(float(now_usec - _last_tick_usec) * 0.000001, 0.001, 0.05) if _last_tick_usec > 0 else delta
+	_last_tick_usec = now_usec
+	var cam_dt := real_dt if Engine.time_scale < 0.99 else delta
+
+	_time += cam_dt
+	_trauma = maxf(_trauma - trauma_decay * cam_dt, 0.0)
 
 	var target_blend := 1.0 if _menu_mode else 0.0
-	_menu_blend = lerpf(_menu_blend, target_blend, clampf(delta * 4.8, 0.0, 1.0))
+	_menu_blend = lerpf(_menu_blend, target_blend, clampf(cam_dt * 4.8, 0.0, 1.0))
 
-	_current_focus_rot = _current_focus_rot.lerp(_target_focus_rot, clampf(delta * 6.5, 0.0, 1.0))
-	_current_fov_offset = lerpf(_current_fov_offset, _target_fov_offset, clampf(delta * 6.5, 0.0, 1.0))
-	_apply_camera_transform(delta)
+	_current_focus_rot = _current_focus_rot.lerp(_target_focus_rot, clampf(cam_dt * 7.5, 0.0, 1.0))
+	_current_fov_offset = lerpf(_current_fov_offset, _target_fov_offset, clampf(cam_dt * 7.5, 0.0, 1.0))
+	_apply_camera_transform(cam_dt)
 
 
 func _apply_camera_transform(_delta: float) -> void:
