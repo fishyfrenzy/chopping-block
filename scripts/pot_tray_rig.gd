@@ -21,9 +21,7 @@ var _shadow_mat: StandardMaterial3D
 var _pot_fingers: Array[Node3D] = []
 var _physical_pot_fingers: Array[RigidBody3D] = []
 var _active_tweens: Array[Tween] = []
-var _ante_glow_root: Node3D = null
-var _ante_glow_mat: StandardMaterial3D = null
-var _ante_glow_light: OmniLight3D = null
+var _tray_shader_mats: Array[ShaderMaterial] = []
 var _ante_highlight_active: bool = false
 var _ante_highlight_strong: bool = false
 var _time: float = 0.0
@@ -32,7 +30,6 @@ var _time: float = 0.0
 func _ready() -> void:
 	_build_tray_visuals()
 	_build_tray_colliders()
-	_build_ante_glow_frame()
 
 
 func _process(delta: float) -> void:
@@ -45,18 +42,14 @@ func _process(delta: float) -> void:
 		var lift := clampf(tray_body.position.y / 0.12, 0.0, 1.0)
 		_shadow_mat.albedo_color.a = lerpf(0.62, 0.0, lift)
 
-	if _ante_glow_root != null and _ante_glow_mat != null:
-		_ante_glow_root.visible = _ante_highlight_active
+	if not _tray_shader_mats.is_empty():
 		if _ante_highlight_active:
-			var pulse := 0.5 + 0.5 * sin(_time * (5.2 if _ante_highlight_strong else 2.8))
-			var col := Color(1.0, 0.90, 0.48) if _ante_highlight_strong else Color(1.0, 0.76, 0.36)
-			var alpha := (0.48 + pulse * 0.18) if _ante_highlight_strong else (0.18 + pulse * 0.12)
-			_ante_glow_mat.albedo_color = Color(col.r, col.g, col.b, alpha)
-			if _ante_glow_light != null:
-				_ante_glow_light.light_color = col
-				_ante_glow_light.light_energy = (0.85 + pulse * 0.30) if _ante_highlight_strong else (0.28 + pulse * 0.16)
-		elif _ante_glow_light != null:
-			_ante_glow_light.light_energy = 0.0
+			var pulse := 0.5 + 0.5 * sin(_time * (5.2 if _ante_highlight_strong else 3.0))
+			var col := Color(1.0, 0.88, 0.46) if _ante_highlight_strong else Color(1.0, 0.78, 0.38)
+			var amt := (0.14 + pulse * 0.08) if _ante_highlight_strong else (0.05 + pulse * 0.05)
+			PSXMaterialHelper.set_flash(_tray_shader_mats, col, amt)
+		else:
+			PSXMaterialHelper.set_flash(_tray_shader_mats, Color.WHITE, 0.0)
 
 
 func _build_tray_visuals() -> void:
@@ -198,6 +191,7 @@ func _make_pot_atlas_mat(tex: Texture2D, uv_rect: Vector4, tint: Color, rough: f
 	sm.set_shader_parameter("roughness_value", rough)
 	sm.set_shader_parameter("metallic_value", metal)
 	sm.set_shader_parameter("jitter_strength", 0.0)
+	_tray_shader_mats.append(sm)
 	return sm
 
 
@@ -240,45 +234,11 @@ func _add_collider_box(parent: StaticBody3D, sz: Vector3, pos: Vector3) -> void:
 	parent.add_child(cs)
 
 
-func _build_ante_glow_frame() -> void:
-	if tray_body == null:
-		return
-	_ante_glow_root = Node3D.new()
-	_ante_glow_root.name = "AnteSoftGlow"
-	_ante_glow_root.visible = false
-	tray_body.add_child(_ante_glow_root)
-
-	_ante_glow_mat = StandardMaterial3D.new()
-	_ante_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_ante_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_ante_glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_ante_glow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_ante_glow_mat.albedo_texture = GrabbableProp.get_shared_soft_glow_texture()
-	_ante_glow_mat.albedo_color = Color(1.0, 0.80, 0.38, 0.30)
-	_ante_glow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-	var pool := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(TRAY_W * 1.15, TRAY_D * 1.15)
-	pool.mesh = qm
-	pool.material_override = _ante_glow_mat
-	pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pool.rotation.x = -PI * 0.5
-	pool.position = Vector3(0.0, FLOOR_Y + 0.004, 0.0)
-	_ante_glow_root.add_child(pool)
-
-	_ante_glow_light = OmniLight3D.new()
-	_ante_glow_light.position = Vector3(0.0, 0.068, 0.0)
-	_ante_glow_light.light_color = Color(1.0, 0.82, 0.40)
-	_ante_glow_light.light_energy = 0.0
-	_ante_glow_light.omni_range = 0.32
-	_ante_glow_light.shadow_enabled = false
-	_ante_glow_root.add_child(_ante_glow_light)
-
-
 func set_ante_highlight(active: bool, strong: bool = false) -> void:
 	_ante_highlight_active = active
 	_ante_highlight_strong = strong
+	if not active and not _tray_shader_mats.is_empty():
+		PSXMaterialHelper.set_flash(_tray_shader_mats, Color.WHITE, 0.0)
 
 
 func is_point_in_tray_bounds(world_pos: Vector3, margin: float = 0.012) -> bool:

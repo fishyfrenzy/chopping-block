@@ -65,15 +65,13 @@ var _carry_base_yaw: float = 0.0
 var _last_window_mouse: Vector2 = Vector2.ZERO
 var _time: float = 0.0
 
-# Subtle soft radial socket glows + grounded carry drop shadow
-var _socket_halos: Array[Dictionary] = []
+# Grounded carry drop shadow & thumb glow tracker (pure object shader glows — zero floating light blobs!)
 var _carry_shadow: MeshInstance3D = null
 var _carry_shadow_mat: StandardMaterial3D = null
 var _ring_thumb_glowing: bool = false
 
 
 func _ready() -> void:
-	_build_socket_halo_pool()
 	_build_carry_shadow()
 
 
@@ -137,12 +135,12 @@ func release_without_throw() -> void:
 		_grabbed_prop.set_grabbed_mode(false)
 		_grabbed_prop.set_hover_highlight(false)
 	_grabbed_prop = null
-	_hide_all_socket_halos()
 	_clear_ring_thumb_glow()
 	if _carry_shadow != null:
 		_carry_shadow.visible = false
 	if _player_left_hand != null:
 		_player_left_hand.set_ambient_hand_glow(false)
+		_player_left_hand.set_missing_stumps_glow(false)
 	for p in _active_props:
 		if is_instance_valid(p):
 			p.set_next_step_glow(false)
@@ -254,8 +252,9 @@ func try_release_grab(window_pos: Vector2) -> bool:
 	_grabbed_prop = null
 	prop.set_grabbed_mode(false)
 	prop.set_hover_highlight(false)
-	_hide_all_socket_halos()
 	_clear_ring_thumb_glow()
+	if _player_left_hand != null:
+		_player_left_hand.set_missing_stumps_glow(false)
 	if _carry_shadow != null:
 		_carry_shadow.visible = false
 
@@ -520,20 +519,20 @@ func _update_carry_shadow_and_sockets() -> void:
 			_carry_shadow.scale = Vector3(sc, 1.0, sc)
 			_carry_shadow_mat.albedo_color.a = lerpf(0.62, 0.28, h)
 
-	# Show soft warm glows on compatible sockets (NO hard torus rings!)
-	var sockets := _collect_active_sockets_for_item(_grabbed_prop.item_type)
+	# Pure direct-on-object shader glows on compatible targets (NO floating light blobs!)
 	var closest := _find_closest_matching_socket(_grabbed_prop)
-	var pulse := 0.5 + 0.5 * sin(_time * 4.6)
 
 	var ante_hot := (not closest.is_empty() and String(closest["type"]) == "ante_plate")
 	var jar_hot := (not closest.is_empty() and String(closest["type"]) == "jar")
 	var ring_thumb_hot := (not closest.is_empty() and String(closest["type"]) == "ring_thumb")
+	var hot_stump := String(closest["finger_name"]) if (not closest.is_empty() and String(closest["type"]) == "stump") else ""
+
 	if _pot_tray != null:
 		_pot_tray.set_ante_highlight(ante_drop_enabled and _grabbed_prop.item_type == "finger", ante_hot)
 	if _finger_jar != null:
 		_finger_jar.set_grab_highlight(_grabbed_prop.item_type == "finger", jar_hot)
 
-	# Direct soft golden glow right on the Thumb when carrying a Ring!
+	# Direct golden glow right on the Thumb mesh when carrying a Ring!
 	if _grabbed_prop.item_type == "ring" and _player_left_hand != null and _player_left_hand.is_finger_attached("Thumb") and not _player_left_hand.has_lucky_ring():
 		var thumb_col := Color(1.0, 0.94, 0.58) if ring_thumb_hot else Color(1.0, 0.84, 0.40)
 		_player_left_hand.highlight_finger("Thumb", thumb_col, true)
@@ -541,31 +540,11 @@ func _update_carry_shadow_and_sockets() -> void:
 	else:
 		_clear_ring_thumb_glow()
 
+	# Direct mesh glow on missing stumps when carrying a spare finger!
 	if _player_left_hand != null:
 		_player_left_hand.set_ambient_hand_glow(false)
-
-	for idx in range(_socket_halos.size()):
-		var hnode: MeshInstance3D = _socket_halos[idx]["mesh"]
-		var hmat: StandardMaterial3D = _socket_halos[idx]["mat"]
-		if idx < sockets.size():
-			var s := sockets[idx]
-			var stype := String(s["type"])
-			# Pot Tray & Jar already have dedicated soft radial glow pools; show soft glows on stumps & thumb!
-			if stype == "ante_plate" or stype == "jar":
-				hnode.visible = false
-				continue
-			var s_pos: Vector3 = s["pos"]
-			var is_hot: bool = (not closest.is_empty() and s_pos.is_equal_approx(closest["pos"] as Vector3))
-			var base_diam := 0.115 if stype == "ring_thumb" else 0.088
-			var sc := base_diam * ((1.22 + pulse * 0.12) if is_hot else (0.92 + pulse * 0.10))
-			hnode.visible = true
-			hnode.global_position = s_pos + Vector3(0.0, 0.008, 0.0)
-			hnode.scale = Vector3.ONE * sc
-			var col: Color = Color(1.0, 0.94, 0.56) if is_hot else (s["color"] as Color)
-			var alpha := (0.58 + pulse * 0.14) if is_hot else (0.28 + pulse * 0.12)
-			hmat.albedo_color = Color(col.r, col.g, col.b, alpha)
-		else:
-			hnode.visible = false
+		var show_stumps := stump_snap_enabled and _grabbed_prop.item_type == "finger" and _player_left_hand.get_missing_count() > 0
+		_player_left_hand.set_missing_stumps_glow(show_stumps, hot_stump)
 
 
 func _update_idle_next_step_glows() -> void:
@@ -721,36 +700,6 @@ func _is_mouse_over_jewelry_ring(window_pos: Vector2) -> bool:
 	if _camera.is_position_behind(rw):
 		return false
 	return sv_pos.distance_to(_camera.unproject_position(rw)) <= sv_size.y * 0.16
-
-
-func _build_socket_halo_pool() -> void:
-	var soft_tex := GrabbableProp.get_shared_soft_glow_texture()
-	for i in range(6):
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		mat.no_depth_test = false
-		mat.albedo_texture = soft_tex
-		mat.albedo_color = Color(1.0, 0.85, 0.42, 0.0)
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-
-		var mi := MeshInstance3D.new()
-		var qm := QuadMesh.new()
-		qm.size = Vector2(1.0, 1.0)
-		mi.mesh = qm
-		mi.material_override = mat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.visible = false
-		add_child(mi)
-		_socket_halos.append({"mesh": mi, "mat": mat})
-
-
-func _hide_all_socket_halos() -> void:
-	for h in _socket_halos:
-		(h["mesh"] as MeshInstance3D).visible = false
 
 
 func _build_carry_shadow() -> void:

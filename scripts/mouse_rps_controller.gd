@@ -35,8 +35,10 @@ const HAND_ZONE_X: Array[float] = [-0.045, 0.040, 0.125]
 @export_group("Slow-Mo Aim & Early Lock-In")
 @export_range(0.08, 0.65, 0.01) var slow_mo_timescale: float = 0.22
 @export var slam_travel_px: float = 54.0
-@export_range(0.05, 0.70, 0.01) var slam_lock_in_fraction: float = 0.25
-@export_range(0.25, 1.0, 0.01) var zone_steer_width_frac: float = 1.0
+@export_range(0.05, 0.70, 0.01) var slam_lock_in_fraction: float = 0.42
+@export_range(0.01, 0.25, 0.005) var fan_top_half_width_frac: float = 0.042
+@export_range(0.05, 0.45, 0.01) var fan_top_y_frac: float = 0.20
+@export_range(0.55, 0.95, 0.01) var fan_bottom_y_frac: float = 0.72
 @export var slow_mo_cam_pitch_deg: float = -2.2
 @export var slow_mo_cam_fov_offset: float = -5.5
 
@@ -204,11 +206,11 @@ func handle_mouse_motion(event: InputEventMouseMotion) -> void:
 
 
 func handle_mouse_click(mouse_pos: Vector2) -> bool:
-	# Allow snappy left-click completion in any screen third during Slow-Mo (in addition to whipping down!)
+	# Allow snappy left-click completion in any selection zone during Slow-Mo (in addition to whipping down!)
 	if _state != State.SLOW_MO_AIM:
 		return false
 	if not _sign_locked:
-		_update_zone_from_mouse_x(mouse_pos.x)
+		_update_zone_from_mouse_pos(mouse_pos)
 		_apply_live_hand_sign_pose()
 	_complete_whip_slam(0.72)
 	return true
@@ -291,10 +293,10 @@ func _enter_slow_mo_aim() -> void:
 	if _enemy_hand != null:
 		_enemy_hand.play_pump_beat(3)
 
-	# Initialize selection from current root viewport mouse X so steering aligns 1:1 with full screen thirds
+	# Initialize selection from current root viewport mouse position using the angled fan hitbox
 	var root_vp := get_tree().root
 	if root_vp != null:
-		_update_zone_from_mouse_x(root_vp.get_mouse_position().x)
+		_update_zone_from_mouse_pos(root_vp.get_mouse_position())
 	_apply_live_hand_sign_pose()
 
 	if _overlay_root != null:
@@ -311,10 +313,10 @@ func _enter_slow_mo_aim() -> void:
 func _process_slow_mo_motion(mouse_pos: Vector2, dy: float) -> void:
 	var now_usec := Time.get_ticks_usec()
 
-	# Horizontal steering across full screen thirds live-morphs 3D fingers until lock-in triggers!
+	# Angled fan steering (down-left = ROCK, straight down = PAPER, down-right = SCISSORS) until lock-in!
 	if not _sign_locked:
 		var prev_choice := _selected_choice
-		_update_zone_from_mouse_x(mouse_pos.x)
+		_update_zone_from_mouse_pos(mouse_pos)
 		if _selected_choice != prev_choice:
 			_apply_live_hand_sign_pose()
 			choice_hovered.emit(_selected_choice)
@@ -325,7 +327,7 @@ func _process_slow_mo_motion(mouse_pos: Vector2, dy: float) -> void:
 		var progress := clampf(_slam_accum_px / maxf(slam_travel_px, 10.0), 0.0, 1.0)
 		_target_hand_lift = clampf(1.0 - progress, 0.0, 1.0)
 
-		# Early downward lock-in (~25% travel) prevents diagonal wrist flicks from changing sign mid-slam!
+		# Early downward lock-in prevents messy wrist finish from accidentally flipping sign mid-slam!
 		if not _sign_locked and progress >= slam_lock_in_fraction:
 			_sign_locked = true
 			if _cadence_label != null:
@@ -342,17 +344,28 @@ func _process_slow_mo_motion(mouse_pos: Vector2, dy: float) -> void:
 		_target_hand_lift = clampf(1.0 - progress, 0.0, 1.0)
 
 
-func _update_zone_from_mouse_x(mouse_x: float) -> void:
+func _update_zone_from_mouse_pos(mouse_pos: Vector2) -> void:
+	# Angled fan / cone hitbox radiating from near SHOOT! (top-center) down to the 3 bottom panels:
+	#   - Narrow PAPER corridor near the top so diagonal down-left / down-right flicks immediately hit ROCK / SCISSORS!
+	#   - Fans smoothly outward to exact 1/3 and 2/3 dividers across the bottom ROCK / PAPER / SCISSORS panels!
 	var root_vp := get_tree().root
 	if root_vp == null:
 		return
-	var vp_w := maxf(root_vp.get_visible_rect().size.x, 1.0)
-	var half_band := vp_w * clampf(zone_steer_width_frac, 0.25, 1.0) * 0.5
-	var center_x := vp_w * 0.5
-	var norm := clampf((mouse_x - (center_x - half_band)) / maxf(half_band * 2.0, 1.0), 0.0, 1.0)
-	if norm < 0.3333:
+	var vp_size := root_vp.get_visible_rect().size
+	var vp_w := maxf(vp_size.x, 1.0)
+	var vp_h := maxf(vp_size.y, 1.0)
+
+	var nx := clampf(mouse_pos.x / vp_w, 0.0, 1.0)
+	var ny := clampf(mouse_pos.y / vp_h, 0.0, 1.0)
+	var span_y := maxf(fan_bottom_y_frac - fan_top_y_frac, 0.05)
+	var t := clampf((ny - fan_top_y_frac) / span_y, 0.0, 1.0)
+
+	var left_bound := lerpf(0.5 - fan_top_half_width_frac, 0.3333, t)
+	var right_bound := lerpf(0.5 + fan_top_half_width_frac, 0.6667, t)
+
+	if nx < left_bound:
 		_selected_choice = 0
-	elif norm < 0.6667:
+	elif nx <= right_bound:
 		_selected_choice = 1
 	else:
 		_selected_choice = 2

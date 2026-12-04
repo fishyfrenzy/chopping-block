@@ -10,16 +10,14 @@ const SEVERED_FINGER_SCENE := preload("res://scenes/severed_finger_body.tscn")
 
 var _jar_fingers: Array[RigidBody3D] = []
 var _drop_serial: int = 0
-var _mouth_glow: MeshInstance3D = null
-var _mouth_glow_mat: StandardMaterial3D = null
-var _mouth_light: OmniLight3D = null
+var _jar_shader_mats: Array[ShaderMaterial] = []
 var _jar_hl_active: bool = false
 var _jar_hl_strong: bool = false
 var _time: float = 0.0
 
 
 func _ready() -> void:
-	PSXMaterialHelper.apply_psx_materials(
+	_jar_shader_mats = PSXMaterialHelper.apply_psx_materials(
 		jar_model,
 		"finger_jar",
 		Color.WHITE,
@@ -33,59 +31,25 @@ func _ready() -> void:
 		lid_node.visible = false
 	_build_grounded_base_visuals()
 	_build_hollow_jar_collider()
-	_build_mouth_highlight_glow()
 
 
 func _process(delta: float) -> void:
 	_time += delta
-	if _mouth_glow != null and _mouth_glow_mat != null:
-		_mouth_glow.visible = _jar_hl_active
+	if not _jar_shader_mats.is_empty():
 		if _jar_hl_active:
-			var pulse := 0.5 + 0.5 * sin(_time * (5.2 if _jar_hl_strong else 2.8))
-			var col := Color(1.0, 0.90, 0.50) if _jar_hl_strong else Color(0.98, 0.80, 0.42)
-			var alpha := (0.48 + pulse * 0.16) if _jar_hl_strong else (0.20 + pulse * 0.12)
-			var sc := (1.18 + pulse * 0.10) if _jar_hl_strong else (0.94 + pulse * 0.08)
-			_mouth_glow.scale = Vector3.ONE * sc
-			_mouth_glow_mat.albedo_color = Color(col.r, col.g, col.b, alpha)
-			if _mouth_light != null:
-				_mouth_light.light_color = col
-				_mouth_light.light_energy = (0.75 + pulse * 0.25) if _jar_hl_strong else (0.25 + pulse * 0.14)
-		elif _mouth_light != null:
-			_mouth_light.light_energy = 0.0
-
-
-func _build_mouth_highlight_glow() -> void:
-	_mouth_glow_mat = StandardMaterial3D.new()
-	_mouth_glow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_mouth_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_mouth_glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	_mouth_glow_mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	_mouth_glow_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-	_mouth_glow_mat.albedo_texture = GrabbableProp.get_shared_soft_glow_texture()
-	_mouth_glow_mat.albedo_color = Color(1.0, 0.84, 0.44, 0.0)
-
-	_mouth_glow = MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(0.18, 0.18)
-	_mouth_glow.mesh = qm
-	_mouth_glow.material_override = _mouth_glow_mat
-	_mouth_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_mouth_glow.position = Vector3(0.0, 0.165, 0.0)
-	_mouth_glow.visible = false
-	add_child(_mouth_glow)
-
-	_mouth_light = OmniLight3D.new()
-	_mouth_light.position = Vector3(0.0, 0.18, 0.0)
-	_mouth_light.light_color = Color(1.0, 0.84, 0.44)
-	_mouth_light.light_energy = 0.0
-	_mouth_light.omni_range = 0.28
-	_mouth_light.shadow_enabled = false
-	add_child(_mouth_light)
+			var pulse := 0.5 + 0.5 * sin(_time * (5.2 if _jar_hl_strong else 3.0))
+			var col := Color(1.0, 0.90, 0.50) if _jar_hl_strong else Color(1.0, 0.80, 0.42)
+			var amt := (0.28 + pulse * 0.14) if _jar_hl_strong else (0.10 + pulse * 0.08)
+			PSXMaterialHelper.set_flash(_jar_shader_mats, col, amt)
+		else:
+			PSXMaterialHelper.set_flash(_jar_shader_mats, Color.WHITE, 0.0)
 
 
 func set_grab_highlight(active: bool, strong: bool = false) -> void:
 	_jar_hl_active = active
 	_jar_hl_strong = strong
+	if not active and not _jar_shader_mats.is_empty():
+		PSXMaterialHelper.set_flash(_jar_shader_mats, Color.WHITE, 0.0)
 
 
 func get_mouth_world_pos() -> Vector3:

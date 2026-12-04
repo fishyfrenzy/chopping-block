@@ -91,10 +91,7 @@ func _process(delta: float) -> void:
 		PSXMaterialHelper.set_flash(_ring_materials, Color(1.0, 0.86, 0.38), pulse if _is_open else 0.0)
 
 	if ring_glow != null:
-		var target_energy := 0.0
-		if _is_open:
-			target_energy = (0.58 if _is_hovered else 0.34) if _has_lucky_ring else 0.14
-		ring_glow.light_energy = lerpf(ring_glow.light_energy, target_energy, clampf(delta * 8.0, 0.0, 1.0))
+		ring_glow.light_energy = 0.0
 
 
 func open_lid(duration: float = 0.36) -> void:

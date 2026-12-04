@@ -39,6 +39,7 @@ var _stump_nodes: Dictionary = {}
 var _finger_rest_rot: Dictionary = {}
 var _finger_pop_scale: Dictionary = {}
 var _finger_materials: Dictionary = {}
+var _stump_materials: Dictionary = {}
 var _attached: Dictionary = {}
 var _severed_stack: Array[String] = []
 
@@ -53,6 +54,8 @@ var _highlight_color: Color = Color(1.0, 0.85, 0.35)
 var _highlight_soft_mode: bool = false
 var _ambient_glow_active: bool = false
 var _ambient_glow_color: Color = Color(1.0, 0.78, 0.38)
+var _stump_glow_active: bool = false
+var _stump_glow_hot: String = ""
 var _menu_selected_finger: String = ""
 var _menu_finger_impulse: Dictionary = {}
 
@@ -116,12 +119,30 @@ func _ready() -> void:
 		_attached[fname] = true
 		_finger_pop_scale[fname] = 1.0
 		_finger_materials[fname] = _collect_shader_materials(fnode)
+		_stump_materials[fname] = _collect_shader_materials(snode)
 		if fnode != null:
 			_finger_rest_rot[fname] = fnode.rotation
 		else:
 			_finger_rest_rot[fname] = Vector3.ZERO
 		if snode != null:
 			snode.visible = false
+
+	# Seat the Player hand Thumb deeply into the palm meat so it NEVER looks detached when splayed/inspected!
+	# (Strictly player hands only — Enemy model stays 100% untouched!)
+	if not is_enemy:
+		var thumb_node_fix := _finger_nodes.get("Thumb") as Node3D
+		var thumb_stump_fix := _stump_nodes.get("Thumb") as Node3D
+		var side_inward := -1.0 if is_left_hand else 1.0
+		var thumb_tuck := Vector3(0.0115 * side_inward, 0.002, 0.0065)
+		if thumb_node_fix != null:
+			thumb_node_fix.position += thumb_tuck
+			var prox_thumb := thumb_node_fix.find_child("Proximal_Thumb", true, false) as Node3D
+			if prox_thumb != null:
+				# Extend proximal base +1cm deeper into palm while keeping the distal knuckle at z = -0.036 exact!
+				prox_thumb.scale = Vector3(1.06, 1.06, 1.28)
+				prox_thumb.position.z += 0.0101
+		if thumb_stump_fix != null:
+			thumb_stump_fix.position += thumb_tuck
 
 	# Mount the wearable Golden Lucky Ring snugly around the Thumb proximal phalanx (hidden until equipped)
 	var thumb_node := _finger_nodes.get("Thumb") as Node3D
@@ -130,8 +151,8 @@ func _ready() -> void:
 		_thumb_ring_node.name = "EquippedLuckyRing"
 		thumb_node.add_child(_thumb_ring_node)
 		PSXMaterialHelper.apply_psx_materials(_thumb_ring_node, "lucky_ring", Color.WHITE, 0.0)
-		_thumb_ring_node.position = Vector3(0.0, 0.0, -0.015)
-		_thumb_ring_node.scale = Vector3.ONE * 0.90
+		_thumb_ring_node.position = Vector3(0.0, 0.0, -0.017)
+		_thumb_ring_node.scale = Vector3.ONE * 0.94
 		_thumb_ring_node.visible = false
 
 	set_pose(Pose.REST_LEFT if is_left_hand else Pose.IDLE)
@@ -277,6 +298,17 @@ func set_ambient_hand_glow(active: bool, color: Color = Color(1.0, 0.78, 0.38)) 
 	_ambient_glow_color = color
 	if not active and _flash_amount <= 0.001:
 		PSXMaterialHelper.set_flash(_all_materials, Color.WHITE, 0.0)
+
+
+func set_missing_stumps_glow(active: bool, hot_stump: String = "") -> void:
+	if _stump_glow_active == active and _stump_glow_hot == hot_stump:
+		return
+	_stump_glow_active = active
+	_stump_glow_hot = hot_stump
+	if not active:
+		for fname in FINGER_ORDER:
+			var smats: Array = _stump_materials.get(fname, [])
+			PSXMaterialHelper.set_flash(smats, Color.WHITE, 0.0)
 
 
 func get_attached_fingers_screen_order() -> Array[String]:
@@ -701,6 +733,17 @@ func _process(delta: float) -> void:
 		var pulse := (0.24 + 0.18 * (0.5 + 0.5 * sin(_time * 4.8))) if _highlight_soft_mode else (0.36 + 0.28 * (0.5 + 0.5 * sin(_time * 10.0)))
 		var fmats: Array = _finger_materials.get(_highlighted_finger, [])
 		PSXMaterialHelper.set_flash(fmats, _highlight_color, pulse)
+
+	# Direct mesh glow on missing stumps when dragging a loose finger to reattach (no floating light blob!)
+	if _stump_glow_active and _flash_amount <= 0.05:
+		var spulse := 0.5 + 0.5 * sin(_time * 5.2)
+		for fname in FINGER_ORDER:
+			if not _attached.get(fname, true):
+				var smats: Array = _stump_materials.get(fname, [])
+				var is_hot := (fname == _stump_glow_hot)
+				var scol := Color(1.0, 0.92, 0.52) if is_hot else Color(1.0, 0.66, 0.36)
+				var samt := (0.48 + spulse * 0.18) if is_hot else (0.22 + spulse * 0.12)
+				PSXMaterialHelper.set_flash(smats, scol, samt)
 
 	var impulse_decay := clampf(delta * 10.5, 0.0, 1.0)
 	_impulse_pos = _impulse_pos.lerp(Vector3.ZERO, impulse_decay)
