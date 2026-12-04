@@ -123,10 +123,15 @@ var _ante_total_to_pay: int = 0
 var _ante_remaining: int = 0
 var _round_quota: int = 3
 
+const ANTE_IDLE_ENEMY_FIRST_SEC := 10.0
+
 var _player_score: int = 0
 var _enemy_score: int = 0
 var _jar_count: int = 0
 var _anted_this_round: int = 0
+var _enemy_anted_this_round: int = 0
+var _ante_idle_timer: float = 0.0
+var _enemy_ante_busy: bool = false
 var _round_cleared_flag: bool = false
 
 # Lucky Ring & Per-Enemy Strategy Probabilities (Rock, Paper, Scissors summing to 100%)
@@ -245,6 +250,22 @@ func _process(delta: float) -> void:
 		impact_light.light_energy = _impact_light_energy
 
 	_update_tutorial_glow(delta)
+
+	# If a new BO3 starts and the player sits idle for 10 seconds without anteing,
+	# the Dealer steps in and chops their own ante first to make the next step unmistakable!
+	if _phase == Phase.ANTE and not _enemy_ante_busy and not _intro_tutorial_active:
+		var dev_open := (dev_menu != null and dev_menu.is_menu_open())
+		var dlg_blocking := (dialogue_box != null and dialogue_box.is_blocking())
+		var player_busy := (finger_grabber != null and (finger_grabber.is_carrying() or finger_grabber.get_loose_finger_count() > 0))
+		if not dev_open and not dlg_blocking and not player_busy and _ante_remaining > 0 and _anted_this_round == 0 and _enemy_anted_this_round < _ante_total_to_pay:
+			_ante_idle_timer += delta
+			if _ante_idle_timer >= ANTE_IDLE_ENEMY_FIRST_SEC:
+				_ante_idle_timer = 0.0
+				_trigger_enemy_impatient_ante()
+		else:
+			_ante_idle_timer = 0.0
+	else:
+		_ante_idle_timer = 0.0
 
 
 func _build_tutorial_glow_halo() -> void:
@@ -1194,6 +1215,9 @@ func _start_new_run(with_intro: bool = false) -> void:
 	_shop_buying = false
 	_jar_count = 0
 	_anted_this_round = 0
+	_enemy_anted_this_round = 0
+	_ante_idle_timer = 0.0
+	_enemy_ante_busy = false
 	_round_cleared_flag = false
 	_lucky_ring_equipped = false
 	_enemy_probs_round = -1
@@ -1449,6 +1473,9 @@ func _setup_round(round_number: int) -> void:
 	_player_score = 0
 	_enemy_score = 0
 	_anted_this_round = 0
+	_enemy_anted_this_round = 0
+	_ante_idle_timer = 0.0
+	_enemy_ante_busy = false
 	_round_cleared_flag = false
 	if flap_board != null:
 		flap_board.set_score(0, 0, true)
@@ -1480,7 +1507,7 @@ func _setup_round(round_number: int) -> void:
 	_anted_this_round = 0
 
 	if _intro_tutorial_active and _round_num == 1:
-		# Beat 3: Tilt softly toward Pot Tray & Chopping Block + warm crimson-amber glow behind them
+		# Beat 3: Dealer goes FIRST to demonstrate anteing into the Pot Tray!
 		_phase = Phase.RESOLVING
 		_save_run_state()
 		_update_ui()
@@ -1496,21 +1523,43 @@ func _setup_round(round_number: int) -> void:
 		await get_tree().create_timer(0.38).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_ante_1", "ONE FINGER TO PLAY.")
+		await dialogue_box.say_id("intro_ante_1", "ONE FINGER TO PLAY. ALLOW ME TO GO FIRST.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_ante_2", "THE GLASS IS EMPTY... YOUR HAND ISN'T... YET")
+
+		# Dealer immediately chops their own finger into the Pot Tray first!
+		dialogue_box.hide_dialogue()
+		_clear_tutorial_focus(false)
+		_enemy_ante_busy = true
+		await _play_enemy_ante_chops(_ante_total_to_pay, true)
+		_enemy_ante_busy = false
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
+
+		# Tilt subtly back to Player's Left Hand & empty Jar to make their turn unmistakable
+		_set_tutorial_focus(
+			player_left_hand.global_position + Vector3(0.0, 0.05, -0.06),
+			Color(1.0, 0.72, 0.34),
+			1.25,
+			Vector3(-12.0, 8.0, 0.0),
+			-6.0,
+			0.36
+		)
+		await get_tree().create_timer(0.28).timeout
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_id("intro_ante_2", "YOUR TURN. THE GLASS IS EMPTY... YOUR HAND ISN'T... YET.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		_clear_tutorial_focus(true)
 		_phase = Phase.ANTE
 		_update_ui()
-		dialogue_box.show_persistent_id("intro_ante_prompt", "GO ON. JUST ONE.")
+		dialogue_box.show_persistent_id("intro_ante_prompt", "MATCH MY ANTE. JUST ONE.")
 		return
 
 	_phase = Phase.ANTE
 	_save_run_state()
 	_update_ui()
-	var bo_text := "BEST OF %d" % (_wins_needed * 2 - 1)
 	_show_callout("ANTE %d" % _ante_total_to_pay, "CLICK HAND TO CHOP  •  OR DRAG FROM JAR TO TRAY", Color(0.96, 0.88, 0.72), 2.1)
 
 
@@ -1658,9 +1707,12 @@ func _continue_player_ante_payment() -> void:
 	camera_rig.reset_focus()
 	await get_tree().create_timer(0.28).timeout
 
-	# Dealer matches your Ante into the Pot Tray before the Best-of-3 begins!
-	if _anted_this_round > 0:
-		await _play_enemy_ante_chops(_anted_this_round)
+	# Dealer matches any remaining Ante owed into the Pot Tray (skipping if Dealer already went first!)
+	var enemy_owes := maxi(_anted_this_round - _enemy_anted_this_round, 0)
+	if enemy_owes > 0:
+		_enemy_ante_busy = true
+		await _play_enemy_ante_chops(enemy_owes, false)
+		_enemy_ante_busy = false
 
 	if _intro_tutorial_active:
 		# Beat 4: Tilt gently onto the loaded Pot Tray + warm gold glow behind it
@@ -1676,7 +1728,7 @@ func _continue_player_ante_payment() -> void:
 		await get_tree().create_timer(0.34).timeout
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
-		await dialogue_box.say_id("intro_bo3_1", "AN EYE FOR AN EYE...")
+		await dialogue_box.say_id("intro_bo3_1", "A FINGER FOR A FINGER...")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
 		await dialogue_box.say_id("intro_bo3_2", "WINNER TAKES ALL.")
@@ -1842,7 +1894,30 @@ func _clear_table_ante_meshes() -> void:
 # Phase 1b: Dealer Matches the Ante Into the Pot Tray Before BO3 Begins!
 # ---------------------------------------------------------------------------
 
-func _play_enemy_ante_chops(count: int) -> void:
+func _trigger_enemy_impatient_ante() -> void:
+	if _enemy_ante_busy or _phase != Phase.ANTE:
+		return
+	var to_chop := maxi(_ante_total_to_pay - _enemy_anted_this_round, 0)
+	if to_chop <= 0:
+		return
+	_enemy_ante_busy = true
+	_phase = Phase.RESOLVING
+	_update_ui()
+
+	await _play_enemy_ante_chops(to_chop, true)
+	_enemy_ante_busy = false
+
+	if _phase == Phase.MAIN_MENU or _phase == Phase.GAME_OVER:
+		return
+	camera_rig.reset_focus()
+	_phase = Phase.ANTE
+	_update_ui()
+	var plural := "FINGER" if _ante_remaining == 1 else "FINGERS"
+	var hint := "CLICK YOUR HAND TO CHOP" if _jar_count <= 0 else "CLICK YOUR HAND OR DRAG FROM JAR"
+	_show_callout("MATCH THE DEALER (%d %s)" % [_ante_remaining, plural], hint, Color(1.0, 0.84, 0.44), 2.4)
+
+
+func _play_enemy_ante_chops(count: int, is_first_ante: bool = false) -> void:
 	enemy_left_hand.move_to_world_transform(Vector3(0.03, 0.048, -0.105), Vector3(0.0, PI, 0.0))
 	enemy_left_hand.set_pose(HandController.Pose.ON_BLOCK)
 	enemy_right_hand.attach_to_socket(cleaver_rig.grip_socket)
@@ -1851,7 +1926,8 @@ func _play_enemy_ante_chops(count: int) -> void:
 
 	camera_rig.set_focus_look(Vector3(-5.2, 0.5, 0.0), -4.5)
 	var plural := "FINGER" if count == 1 else "FINGERS"
-	_show_callout("DEALER MATCHES ANTE", "CHOPPING %d %s INTO THE POT" % [count, plural], Color(0.96, 0.86, 0.50), 1.0)
+	var title := "DEALER ANTES FIRST" if is_first_ante else "DEALER MATCHES ANTE"
+	_show_callout(title, "CHOPPING %d %s INTO THE POT" % [count, plural], Color(0.96, 0.86, 0.50), 1.0)
 	await get_tree().create_timer(0.36).timeout
 
 	for i in range(count):
@@ -1894,6 +1970,7 @@ func _play_enemy_ante_chops(count: int) -> void:
 		await _do_hit_stop(0.065)
 
 		pot_tray.add_finger_from_world(sever_pos)
+		_enemy_anted_this_round += 1
 		_play_delayed_tray_thud(0.24)
 		_update_ui()
 		await get_tree().create_timer(0.32).timeout
@@ -1910,7 +1987,7 @@ func _play_enemy_ante_chops(count: int) -> void:
 
 func _play_enemy_self_chop() -> void:
 	# Kept for Dev Menu quick-test trigger
-	await _play_enemy_ante_chops(1)
+	await _play_enemy_ante_chops(1, false)
 	camera_rig.reset_focus()
 	_phase = Phase.CHOOSE
 	_update_ui()

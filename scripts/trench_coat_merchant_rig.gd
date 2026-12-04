@@ -13,6 +13,12 @@ const MONO_FONT := preload("res://assets/fonts/buckshot_mono.ttf")
 const CENTER_POS := Vector3(0.03, 0.058, -0.58)
 const OPEN_FLAP_DEG := 100.0
 
+# Thin, flexible subdivided cloth grid per side (12 horizontal bands x 6 width columns = 72 smooth quads!)
+const CLOTH_ROWS := 12
+const CLOTH_COLS := 6
+const CLOTH_HEIGHT := 0.304
+const CLOTH_HALF_THICK := 0.0019
+
 # Exact UV atlas rectangles matching assets/uv_templates/trench_coat_merchant_uv_template.png
 const UV_OUTER := Vector4(0.03, 0.03, 0.48, 0.48)
 const UV_LINING := Vector4(0.52, 0.03, 0.97, 0.48)
@@ -30,13 +36,11 @@ const SHOP_CATALOG: Array[Dictionary] = [
 var _body_pivot: Node3D
 var _head_pivot: Node3D
 
-# 3-tier articulated cloth chain per side (upper -> mid -> lower hem) for soft draping motion!
+# Left & Right flexible 12x6 cloth coat flaps + surface-tracked attachments
 var _left_upper_flap: Node3D
-var _left_mid_flap: Node3D
-var _left_hem_flap: Node3D
 var _right_upper_flap: Node3D
-var _right_mid_flap: Node3D
-var _right_hem_flap: Node3D
+var _left_cloth: Dictionary = {}
+var _right_cloth: Dictionary = {}
 
 var _left_belt_node: Node3D
 var _right_belt_node: Node3D
@@ -56,15 +60,59 @@ var _next_pocket_side: int = 0
 var _prev_left_yaw: float = 0.0
 var _prev_right_yaw: float = 0.0
 var _prev_world_x: float = 0.0
-var _left_mid_lag: float = 0.0
-var _left_hem_lag: float = 0.0
-var _right_mid_lag: float = 0.0
-var _right_hem_lag: float = 0.0
+var _left_cloth_lag: float = 0.0
+var _right_cloth_lag: float = 0.0
+var _left_cloth_lag_vel: float = 0.0
+var _right_cloth_lag_vel: float = 0.0
+
+# Shared static cloth mesh topology (indices & UVs computed once)
+var _cloth_outer_uvs: PackedVector2Array = PackedVector2Array()
+var _cloth_inner_uvs: PackedVector2Array = PackedVector2Array()
+var _cloth_outer_indices_l: PackedInt32Array = PackedInt32Array()
+var _cloth_inner_indices_l: PackedInt32Array = PackedInt32Array()
+var _cloth_outer_indices_r: PackedInt32Array = PackedInt32Array()
+var _cloth_inner_indices_r: PackedInt32Array = PackedInt32Array()
 
 
 func _ready() -> void:
+	_init_cloth_topology()
 	_build_merchant()
 	visible = false
+
+
+func _init_cloth_topology() -> void:
+	var stride := CLOTH_COLS + 1
+	var vcount := (CLOTH_ROWS + 1) * stride
+	_cloth_outer_uvs.resize(vcount)
+	_cloth_inner_uvs.resize(vcount)
+
+	for r in range(CLOTH_ROWS + 1):
+		var v := float(r) / float(CLOTH_ROWS)
+		for c in range(CLOTH_COLS + 1):
+			var u := float(c) / float(CLOTH_COLS)
+			var idx := r * stride + c
+			_cloth_outer_uvs[idx] = Vector2(u, v)
+			_cloth_inner_uvs[idx] = Vector2(1.0 - u, v)
+
+	_cloth_outer_indices_l.clear()
+	_cloth_inner_indices_l.clear()
+	_cloth_outer_indices_r.clear()
+	_cloth_inner_indices_r.clear()
+
+	for r in range(CLOTH_ROWS):
+		for c in range(CLOTH_COLS):
+			var i00 := r * stride + c
+			var i10 := i00 + 1
+			var i01 := (r + 1) * stride + c
+			var i11 := i01 + 1
+
+			# Left side (inward = +X, downward = -Y) -> clockwise outer (+Z)
+			_cloth_outer_indices_l.append_array([i00, i10, i11, i00, i11, i01])
+			_cloth_inner_indices_l.append_array([i00, i11, i10, i00, i01, i11])
+
+			# Right side (inward = -X, downward = -Y) -> mirrored winding
+			_cloth_outer_indices_r.append_array([i00, i11, i10, i00, i01, i11])
+			_cloth_inner_indices_r.append_array([i00, i10, i11, i00, i11, i01])
 
 
 func _make_psx_mat(
@@ -246,23 +294,22 @@ func _build_merchant() -> void:
 	crown.material_override = hat_mat
 	_head_pivot.add_child(crown)
 
-	# --- Left & Right 3-Tier Articulated Soft Draping Trench Coat Flaps ---
-	# Upper chest flap -> Mid waist/pocket drape -> Lower flared hem (all clear of desk top!)
-	var left_chain := _build_articulated_coat_flap(
+	# --- Left & Right Thin Flexible 12x6 Draped Cloth Coat Flaps ---
+	_left_cloth = _build_cloth_coat_flap(
 		Vector3(-0.205, 0.34, 0.036), -1.0,
 		coat_outer_mat, coat_lapel_mat, coat_lining_mat, pocket_mat, skin_mat, brass_mat
 	)
-	_left_upper_flap = left_chain["upper"]
-	_left_mid_flap = left_chain["mid"]
-	_left_hem_flap = left_chain["hem"]
+	_left_upper_flap = _left_cloth["pivot"]
 
-	var right_chain := _build_articulated_coat_flap(
+	_right_cloth = _build_cloth_coat_flap(
 		Vector3(0.205, 0.34, 0.036), 1.0,
 		coat_outer_mat, coat_lapel_mat, coat_lining_mat, pocket_mat, skin_mat, brass_mat
 	)
-	_right_upper_flap = right_chain["upper"]
-	_right_mid_flap = right_chain["mid"]
-	_right_hem_flap = right_chain["hem"]
+	_right_upper_flap = _right_cloth["pivot"]
+
+	# Build initial closed cloth mesh geometry immediately
+	_update_cloth_flap(_left_cloth, -1.0, 0.0, 0.0, 0.0)
+	_update_cloth_flap(_right_cloth, 1.0, 0.0, 0.0, 0.0)
 
 	# Warm lantern-like interior light (ramps up when coat opens)
 	_coat_interior_light = OmniLight3D.new()
@@ -275,7 +322,7 @@ func _build_merchant() -> void:
 	_build_shop_items(brass_mat)
 
 
-func _build_articulated_coat_flap(
+func _build_cloth_coat_flap(
 	shoulder_pos: Vector3,
 	side: float,
 	outer_mat: ShaderMaterial,
@@ -287,136 +334,132 @@ func _build_articulated_coat_flap(
 ) -> Dictionary:
 	var inward := -side
 
-	# TIER 1: Upper Chest Panel (pivots at shoulder seam y = 0.34; extends down 0.13m to y = 0.21)
-	var upper_piv := Node3D.new()
-	upper_piv.position = shoulder_pos
-	upper_piv.rotation = Vector3(0.0, 0.0, deg_to_rad(-3.5 * side))
-	_body_pivot.add_child(upper_piv)
+	var flap_piv := Node3D.new()
+	flap_piv.position = shoulder_pos
+	flap_piv.rotation = Vector3(0.0, 0.0, deg_to_rad(-2.5 * side))
+	_body_pivot.add_child(flap_piv)
 
-	var up_outer := MeshInstance3D.new()
-	var uom := BoxMesh.new()
-	uom.size = Vector3(0.206, 0.135, 0.014)
-	up_outer.mesh = uom
-	up_outer.position = Vector3(inward * 0.102, -0.068, 0.007)
-	up_outer.material_override = outer_mat
-	upper_piv.add_child(up_outer)
+	# Continuous thin 12x6 cloth outer surface + inner quilted lining + stitched 3.8mm hem edge
+	var outer_mesh := ArrayMesh.new()
+	var outer_mi := MeshInstance3D.new()
+	outer_mi.mesh = outer_mesh
+	outer_mi.material_override = outer_mat
+	flap_piv.add_child(outer_mi)
 
-	var up_inner := MeshInstance3D.new()
-	var uim := BoxMesh.new()
-	uim.size = Vector3(0.196, 0.128, 0.005)
-	up_inner.mesh = uim
-	up_inner.position = Vector3(inward * 0.102, -0.068, -0.002)
-	up_inner.material_override = lining_mat
-	upper_piv.add_child(up_inner)
+	var inner_mesh := ArrayMesh.new()
+	var inner_mi := MeshInstance3D.new()
+	inner_mi.mesh = inner_mesh
+	inner_mi.material_override = lining_mat
+	flap_piv.add_child(inner_mi)
 
-	# Folded notched trench-coat lapel draped at the top edge
+	var trim_mesh := ArrayMesh.new()
+	var trim_mi := MeshInstance3D.new()
+	trim_mi.mesh = trim_mesh
+	trim_mi.material_override = lapel_mat
+	flap_piv.add_child(trim_mi)
+
+	# Thin folded notched trench-coat lapel resting flush on the upper cloth
 	var lapel := MeshInstance3D.new()
 	var lpm := BoxMesh.new()
-	lpm.size = Vector3(0.138, 0.095, 0.018)
+	lpm.size = Vector3(0.118, 0.082, 0.005)
 	lapel.mesh = lpm
-	lapel.position = Vector3(inward * 0.070, -0.018, 0.012)
-	lapel.rotation.z = side * deg_to_rad(24.0)
+	lapel.position = Vector3(inward * 0.072, -0.022, 0.009)
+	lapel.rotation.z = side * deg_to_rad(25.0)
 	lapel.material_override = lapel_mat
-	upper_piv.add_child(lapel)
+	flap_piv.add_child(lapel)
 
-	# Brass top button
-	var btn_top := MeshInstance3D.new()
-	var btm := CylinderMesh.new()
-	btm.top_radius = 0.007
-	btm.bottom_radius = 0.007
-	btm.height = 0.006
-	btm.radial_segments = 6
-	btn_top.mesh = btm
-	btn_top.rotation.x = PI * 0.5
-	btn_top.position = Vector3(inward * 0.178, -0.075, 0.016)
-	btn_top.material_override = brass_mat
-	upper_piv.add_child(btn_top)
+	# Two subtle brass trench-coat buttons mounted dynamically onto the outer cloth front edge
+	var buttons: Array[Node3D] = []
+	for b in range(2):
+		var btn := MeshInstance3D.new()
+		var btm := CylinderMesh.new()
+		btm.top_radius = 0.0065
+		btm.bottom_radius = 0.0065
+		btm.height = 0.004
+		btm.radial_segments = 6
+		btn.mesh = btm
+		btn.rotation.x = PI * 0.5
+		btn.material_override = brass_mat
+		flap_piv.add_child(btn)
+		buttons.append(btn)
 
-	# Merchant's sleeved forearm + pale hand gripping the outer coat edge at chest/mid height
+	# Merchant's sleeved forearm + pale hand pinching the thin outer cloth edge
 	var forearm := MeshInstance3D.new()
 	var fam := CylinderMesh.new()
-	fam.top_radius = 0.032
-	fam.bottom_radius = 0.040
+	fam.top_radius = 0.028
+	fam.bottom_radius = 0.036
 	fam.height = 0.21
-	fam.radial_segments = 7
+	fam.radial_segments = 8
 	forearm.mesh = fam
-	forearm.position = Vector3(inward * 0.090, -0.105, 0.042)
-	forearm.rotation = Vector3(deg_to_rad(14.0), 0.0, side * deg_to_rad(-66.0))
+	forearm.position = Vector3(inward * 0.090, -0.104, 0.054)
+	forearm.rotation = Vector3(deg_to_rad(12.0), 0.0, side * deg_to_rad(-66.0))
 	forearm.material_override = outer_mat
-	upper_piv.add_child(forearm)
+	flap_piv.add_child(forearm)
+
+	var hand_root := Node3D.new()
+	flap_piv.add_child(hand_root)
 
 	var hand_palm := MeshInstance3D.new()
 	var hpm := BoxMesh.new()
-	hpm.size = Vector3(0.054, 0.070, 0.022)
+	hpm.size = Vector3(0.050, 0.066, 0.019)
 	hand_palm.mesh = hpm
-	hand_palm.position = Vector3(inward * 0.184, -0.100, 0.024)
-	hand_palm.rotation = Vector3(0.0, side * deg_to_rad(-18.0), side * deg_to_rad(6.0))
+	hand_palm.position = Vector3(-inward * 0.010, 0.0, 0.016)
+	hand_palm.rotation = Vector3(0.0, side * deg_to_rad(-16.0), side * deg_to_rad(5.0))
 	hand_palm.material_override = skin_mat
-	upper_piv.add_child(hand_palm)
+	hand_root.add_child(hand_palm)
 
 	for f in range(4):
 		var dig := MeshInstance3D.new()
 		var dm := BoxMesh.new()
-		dm.size = Vector3(0.034, 0.012, 0.015)
+		dm.size = Vector3(0.030, 0.011, 0.012)
 		dig.mesh = dm
-		dig.position = Vector3(inward * 0.202, -0.080 - float(f) * 0.015, 0.008)
+		dig.position = Vector3(inward * 0.008, 0.020 - float(f) * 0.014, 0.004)
 		dig.material_override = skin_mat
-		upper_piv.add_child(dig)
+		hand_root.add_child(dig)
 
-	# TIER 2: Mid-Waist Cloth Panel (overlaps upper chest slightly so seam stays seamless while billowing)
-	var mid_piv := Node3D.new()
-	mid_piv.position = Vector3(0.0, -0.124, 0.0)
-	upper_piv.add_child(mid_piv)
-
-	var mid_outer := MeshInstance3D.new()
-	var mom := BoxMesh.new()
-	mom.size = Vector3(0.208, 0.115, 0.013)
-	mid_outer.mesh = mom
-	mid_outer.position = Vector3(inward * 0.103, -0.056, 0.006)
-	mid_outer.material_override = outer_mat
-	mid_piv.add_child(mid_outer)
-
-	var mid_inner := MeshInstance3D.new()
-	var mim := BoxMesh.new()
-	mim.size = Vector3(0.198, 0.112, 0.005)
-	mid_inner.mesh = mim
-	mid_inner.position = Vector3(inward * 0.103, -0.056, -0.002)
-	mid_inner.material_override = lining_mat
-	mid_piv.add_child(mid_inner)
-
-	# Dangling trench coat belt tie swaying from the waist hinge
+	# Thin swaying trench-coat cloth belt tie hanging from the waist
 	var belt_pivot := Node3D.new()
-	belt_pivot.position = Vector3(inward * 0.026, -0.015, 0.020)
-	mid_piv.add_child(belt_pivot)
-	var belt := MeshInstance3D.new()
-	var blm := BoxMesh.new()
-	blm.size = Vector3(0.030, 0.120, 0.010)
-	belt.mesh = blm
-	belt.position = Vector3(0.0, -0.060, 0.0)
-	belt.material_override = lapel_mat
-	belt_pivot.add_child(belt)
+	flap_piv.add_child(belt_pivot)
+	var belt_seg_top := MeshInstance3D.new()
+	var bsm1 := BoxMesh.new()
+	bsm1.size = Vector3(0.026, 0.064, 0.0045)
+	belt_seg_top.mesh = bsm1
+	belt_seg_top.position = Vector3(0.0, -0.032, 0.0)
+	belt_seg_top.material_override = lapel_mat
+	belt_pivot.add_child(belt_seg_top)
+
+	var belt_lower_piv := Node3D.new()
+	belt_lower_piv.position = Vector3(0.0, -0.060, 0.0)
+	belt_pivot.add_child(belt_lower_piv)
+	var belt_seg_bot := MeshInstance3D.new()
+	var bsm2 := BoxMesh.new()
+	bsm2.size = Vector3(0.024, 0.060, 0.0040)
+	belt_seg_bot.mesh = bsm2
+	belt_seg_bot.position = Vector3(0.0, -0.028, 0.0)
+	belt_seg_bot.material_override = lapel_mat
+	belt_lower_piv.add_child(belt_seg_bot)
+
 	if side < 0.0:
 		_left_belt_node = belt_pivot
 	else:
 		_right_belt_node = belt_pivot
 
-	# Prominent stitched coat pocket mounted on the inner mid-waist panel (well above desk!)
+	# Thin stitched interior coat pocket tracking the inner lining smoothly (well above desk!)
 	var pocket_root := Node3D.new()
-	pocket_root.position = Vector3(inward * 0.112, -0.068, -0.015)
-	mid_piv.add_child(pocket_root)
+	flap_piv.add_child(pocket_root)
 
 	var pocket_pouch := MeshInstance3D.new()
 	var ppm := BoxMesh.new()
-	ppm.size = Vector3(0.116, 0.088, 0.026)
+	ppm.size = Vector3(0.106, 0.078, 0.008)
 	pocket_pouch.mesh = ppm
 	pocket_pouch.material_override = pocket_mat
 	pocket_root.add_child(pocket_pouch)
 
 	var pocket_rim := MeshInstance3D.new()
 	var prm := BoxMesh.new()
-	prm.size = Vector3(0.122, 0.014, 0.030)
+	prm.size = Vector3(0.112, 0.009, 0.010)
 	pocket_rim.mesh = prm
-	pocket_rim.position = Vector3(0.0, 0.041, -0.002)
+	pocket_rim.position = Vector3(0.0, 0.036, -0.001)
 	pocket_rim.material_override = lapel_mat
 	pocket_root.add_child(pocket_rim)
 
@@ -425,28 +468,200 @@ func _build_articulated_coat_flap(
 	else:
 		_right_pocket_node = pocket_root
 
-	# TIER 3: Soft Lower Flared Hem Skirt (overlaps waist seam cleanly & stays well above desk!)
-	var hem_piv := Node3D.new()
-	hem_piv.position = Vector3(0.0, -0.104, 0.0)
-	mid_piv.add_child(hem_piv)
+	return {
+		"pivot": flap_piv,
+		"outer_mesh": outer_mesh,
+		"inner_mesh": inner_mesh,
+		"trim_mesh": trim_mesh,
+		"pocket": pocket_root,
+		"belt": belt_pivot,
+		"belt_lower": belt_lower_piv,
+		"hand": hand_root,
+		"buttons": buttons,
+	}
 
-	var hem_outer := MeshInstance3D.new()
-	var hom := BoxMesh.new()
-	hom.size = Vector3(0.210, 0.068, 0.011)
-	hem_outer.mesh = hom
-	hem_outer.position = Vector3(inward * 0.104, -0.033, 0.005)
-	hem_outer.material_override = outer_mat
-	hem_piv.add_child(hem_outer)
 
-	var hem_inner := MeshInstance3D.new()
-	var him := BoxMesh.new()
-	him.size = Vector3(0.200, 0.066, 0.004)
-	hem_inner.mesh = him
-	hem_inner.position = Vector3(inward * 0.104, -0.033, -0.002)
-	hem_inner.material_override = lining_mat
-	hem_piv.add_child(hem_inner)
+func _eval_cloth_point(side: float, u: float, v: float, open_frac: float, lag: float, walk_trail: float) -> Vector3:
+	var inward := -side
+	# Gracefully flare coat skirt wider toward the hem, slope the upper V-neck collar, & round lower front corner
+	var width := lerpf(0.198, 0.236, pow(v, 1.25))
+	var top_collar_cut := smoothstep(0.35, 1.0, u) * smoothstep(0.28, 0.0, v)
+	var bot_corner := smoothstep(0.72, 1.0, u) * smoothstep(0.80, 1.0, v)
 
-	return {"upper": upper_piv, "mid": mid_piv, "hem": hem_piv}
+	var x := inward * (u * width - bot_corner * 0.012)
+	var y := -v * CLOTH_HEIGHT - top_collar_cut * 0.030 + bot_corner * 0.016
+
+	# Tailored torso wrap when closed -> graceful S-curve drape when held open by his hands
+	var wrap_z := sin(u * PI) * 0.020 * (1.0 - open_frac * 0.65)
+	var open_bow := -sin(u * PI) * 0.018 * open_frac * smoothstep(0.05, 0.85, v)
+	var s_drape := sin(v * PI * 1.45 - 0.35) * 0.016 * open_frac * smoothstep(0.08, 0.95, u)
+
+	# Organic vertical cloth drape pleats growing gently from stitched shoulder down to free hem
+	var fold_env := smoothstep(0.05, 0.92, v)
+	var pleat := (sin(u * PI * 3.0 + side * 0.5) * 0.0135 + cos(u * PI * 5.0 - v * 2.2) * 0.0052) * fold_env
+
+	# Travelling fabric ripple + swing inertia + walk hem trail
+	var v_bend := pow(v, 1.65)
+	var wave_amp := 0.0105 + _open_swing_energy * 0.024
+	var wave := sin(_time * 2.35 - v * 4.4 + side * 0.7 - u * 1.45) * wave_amp * v_bend
+	var inertia := lag * 0.115 * v_bend * (0.35 + 0.65 * u)
+	var hem_flare := (0.018 * open_frac + walk_trail * 0.072) * pow(v, 1.9)
+
+	# Subtle cloth pinch gather right where the merchant's hand grips the front edge (u~0.92, v~0.34)
+	var du_h := u - 0.92
+	var dv_h := v - 0.34
+	var grip_pinch := exp(-(du_h * du_h / 0.032 + dv_h * dv_h / 0.026)) * 0.0065
+
+	var z := wrap_z + open_bow + s_drape + pleat + wave + inertia + hem_flare + grip_pinch
+	x += inward * (-0.014 * open_frac - absf(lag) * 0.020) * pow(v, 1.8) * u
+	y += absf(wave) * 0.16 * v
+	return Vector3(x, y, z)
+
+
+func _update_cloth_flap(cloth: Dictionary, side: float, open_frac: float, lag: float, walk_trail: float) -> void:
+	if cloth.is_empty():
+		return
+	var inward := -side
+	var stride := CLOTH_COLS + 1
+	var vcount := (CLOTH_ROWS + 1) * stride
+
+	var center_pts := PackedVector3Array()
+	center_pts.resize(vcount)
+
+	for r in range(CLOTH_ROWS + 1):
+		var v := float(r) / float(CLOTH_ROWS)
+		for c in range(CLOTH_COLS + 1):
+			var u := float(c) / float(CLOTH_COLS)
+			center_pts[r * stride + c] = _eval_cloth_point(side, u, v, open_frac, lag, walk_trail)
+
+	var outer_verts := PackedVector3Array()
+	var inner_verts := PackedVector3Array()
+	var outer_norms := PackedVector3Array()
+	var inner_norms := PackedVector3Array()
+	outer_verts.resize(vcount)
+	inner_verts.resize(vcount)
+	outer_norms.resize(vcount)
+	inner_norms.resize(vcount)
+
+	for r in range(CLOTH_ROWS + 1):
+		var r0 := maxi(r - 1, 0)
+		var r1 := mini(r + 1, CLOTH_ROWS)
+		for c in range(CLOTH_COLS + 1):
+			var c0 := maxi(c - 1, 0)
+			var c1 := mini(c + 1, CLOTH_COLS)
+			var idx := r * stride + c
+			var du := center_pts[r * stride + c1] - center_pts[r * stride + c0]
+			var dv := center_pts[r1 * stride + c] - center_pts[r0 * stride + c]
+			var n := (dv.cross(du) if inward > 0.0 else du.cross(dv))
+			if n.length_squared() < 0.000001:
+				n = Vector3(0.0, 0.0, 1.0)
+			else:
+				n = n.normalized()
+			var p := center_pts[idx]
+			outer_verts[idx] = p + n * CLOTH_HALF_THICK
+			inner_verts[idx] = p - n * CLOTH_HALF_THICK
+			outer_norms[idx] = n
+			inner_norms[idx] = -n
+
+	var outer_mesh: ArrayMesh = cloth["outer_mesh"]
+	var inner_mesh: ArrayMesh = cloth["inner_mesh"]
+	var trim_mesh: ArrayMesh = cloth["trim_mesh"]
+
+	outer_mesh.clear_surfaces()
+	var out_arr := []
+	out_arr.resize(Mesh.ARRAY_MAX)
+	out_arr[Mesh.ARRAY_VERTEX] = outer_verts
+	out_arr[Mesh.ARRAY_NORMAL] = outer_norms
+	out_arr[Mesh.ARRAY_TEX_UV] = _cloth_outer_uvs
+	out_arr[Mesh.ARRAY_INDEX] = _cloth_outer_indices_l if inward > 0.0 else _cloth_outer_indices_r
+	outer_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, out_arr)
+
+	inner_mesh.clear_surfaces()
+	var in_arr := []
+	in_arr.resize(Mesh.ARRAY_MAX)
+	in_arr[Mesh.ARRAY_VERTEX] = inner_verts
+	in_arr[Mesh.ARRAY_NORMAL] = inner_norms
+	in_arr[Mesh.ARRAY_TEX_UV] = _cloth_inner_uvs
+	in_arr[Mesh.ARRAY_INDEX] = _cloth_inner_indices_l if inward > 0.0 else _cloth_inner_indices_r
+	inner_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, in_arr)
+
+	# Ultra-thin stitched hem edge along front opening (c = CLOTH_COLS) and bottom hem (r = CLOTH_ROWS)
+	var trim_verts := PackedVector3Array()
+	var trim_norms := PackedVector3Array()
+	var trim_uvs := PackedVector2Array()
+	var trim_indices := PackedInt32Array()
+
+	var front_n := Vector3(inward, 0.0, 0.0)
+	for r in range(CLOTH_ROWS):
+		var i0 := r * stride + CLOTH_COLS
+		var i1 := (r + 1) * stride + CLOTH_COLS
+		var base_v := trim_verts.size()
+		trim_verts.append(outer_verts[i0])
+		trim_verts.append(inner_verts[i0])
+		trim_verts.append(inner_verts[i1])
+		trim_verts.append(outer_verts[i1])
+		for _k in range(4):
+			trim_norms.append(front_n)
+		var v0 := float(r) / float(CLOTH_ROWS)
+		var v1 := float(r + 1) / float(CLOTH_ROWS)
+		trim_uvs.append_array([Vector2(0.1, v0), Vector2(0.9, v0), Vector2(0.9, v1), Vector2(0.1, v1)])
+		trim_indices.append_array([base_v, base_v + 1, base_v + 2, base_v, base_v + 2, base_v + 3])
+
+	var bot_n := Vector3(0.0, -1.0, 0.0)
+	for c in range(CLOTH_COLS):
+		var i0 := CLOTH_ROWS * stride + c
+		var i1 := CLOTH_ROWS * stride + c + 1
+		var base_v := trim_verts.size()
+		trim_verts.append(outer_verts[i0])
+		trim_verts.append(inner_verts[i0])
+		trim_verts.append(inner_verts[i1])
+		trim_verts.append(outer_verts[i1])
+		for _k in range(4):
+			trim_norms.append(bot_n)
+		var u0 := float(c) / float(CLOTH_COLS)
+		var u1 := float(c + 1) / float(CLOTH_COLS)
+		trim_uvs.append_array([Vector2(u0, 0.1), Vector2(u0, 0.9), Vector2(u1, 0.9), Vector2(u1, 0.1)])
+		trim_indices.append_array([base_v, base_v + 1, base_v + 2, base_v, base_v + 2, base_v + 3])
+
+	trim_mesh.clear_surfaces()
+	var tr_arr := []
+	tr_arr.resize(Mesh.ARRAY_MAX)
+	tr_arr[Mesh.ARRAY_VERTEX] = trim_verts
+	tr_arr[Mesh.ARRAY_NORMAL] = trim_norms
+	tr_arr[Mesh.ARRAY_TEX_UV] = trim_uvs
+	tr_arr[Mesh.ARRAY_INDEX] = trim_indices
+	trim_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, tr_arr)
+
+	# Keep inner pocket, merchant hand, brass buttons, and waist belt tracking the deforming cloth surface!
+	var pocket_node: Node3D = cloth["pocket"]
+	if pocket_node != null:
+		var pr := 7
+		var pc := 3
+		var pidx := pr * stride + pc
+		var pn := outer_norms[pidx]
+		pocket_node.position = inner_verts[pidx] - pn * 0.0045
+		pocket_node.rotation = Vector3(-pn.y * 0.40, pn.x * 0.40, 0.0)
+
+	var hand_node: Node3D = cloth["hand"]
+	if hand_node != null:
+		var hr := 4
+		var hc := CLOTH_COLS
+		var hidx := hr * stride + hc
+		hand_node.position = center_pts[hidx]
+
+	var belt_node: Node3D = cloth["belt"]
+	if belt_node != null:
+		var br := 5
+		var bc := 1
+		var bidx := br * stride + bc
+		belt_node.position = outer_verts[bidx] + outer_norms[bidx] * 0.005
+
+	var buttons: Array = cloth["buttons"]
+	var btn_rows := [3, 6]
+	for b in range(mini(buttons.size(), btn_rows.size())):
+		var bnode: Node3D = buttons[b]
+		var bidx: int = int(btn_rows[b]) * stride + (CLOTH_COLS - 1)
+		bnode.position = outer_verts[bidx] + outer_norms[bidx] * 0.0025
 
 
 func _build_shop_items(brass_mat: ShaderMaterial) -> void:
@@ -662,12 +877,14 @@ func play_walk_in_closed(audio: AudioManager) -> void:
 	_is_walking = true
 	visible = true
 
-	_left_upper_flap.rotation = Vector3(0.0, 0.0, deg_to_rad(3.5))
-	_right_upper_flap.rotation = Vector3(0.0, 0.0, deg_to_rad(-3.5))
-	_left_mid_flap.rotation = Vector3.ZERO
-	_right_mid_flap.rotation = Vector3.ZERO
-	_left_hem_flap.rotation = Vector3.ZERO
-	_right_hem_flap.rotation = Vector3.ZERO
+	_left_upper_flap.rotation = Vector3(0.0, 0.0, deg_to_rad(2.5))
+	_right_upper_flap.rotation = Vector3(0.0, 0.0, deg_to_rad(-2.5))
+	_left_cloth_lag = 0.0
+	_right_cloth_lag = 0.0
+	_left_cloth_lag_vel = 0.0
+	_right_cloth_lag_vel = 0.0
+	_update_cloth_flap(_left_cloth, -1.0, 0.0, 0.0, 0.0)
+	_update_cloth_flap(_right_cloth, 1.0, 0.0, 0.0, 0.0)
 	_coat_interior_light.light_energy = 0.0
 	for slot in _item_slots:
 		(slot["root"] as Node3D).visible = false
@@ -710,7 +927,7 @@ func play_walk_in_closed(audio: AudioManager) -> void:
 
 
 func play_open_coat(audio: AudioManager) -> void:
-	# Subtle inward tug anticipation before whipping the articulated 3-tier cloth flaps wide open!
+	# Subtle inward tug anticipation before whipping the thin 12x6 cloth coat flaps wide open!
 	var prep_tw := create_tween()
 	prep_tw.set_parallel(true)
 	prep_tw.tween_property(_left_upper_flap, "rotation:y", deg_to_rad(8.0), 0.12).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
@@ -785,36 +1002,46 @@ func play_close_and_exit(audio: AudioManager) -> void:
 func _process(delta: float) -> void:
 	if not visible or delta <= 0.0001:
 		return
-	_time += delta
-	_open_swing_energy = maxf(_open_swing_energy - delta * 1.35, 0.0)
+	var dt := minf(delta, 0.05)
+	_time += dt
+	_open_swing_energy = maxf(_open_swing_energy - dt * 1.25, 0.0)
 
-	# Compute real cloth inertia from upper flap swing velocity & walking motion!
-	var l_vel := (_left_upper_flap.rotation.y - _prev_left_yaw) / delta
-	var r_vel := (_right_upper_flap.rotation.y - _prev_right_yaw) / delta
-	var walk_vel := (position.x - _prev_world_x) / delta
+	# Compute real cloth spring-damped inertia from upper flap swing velocity & walking motion!
+	var l_vel := (_left_upper_flap.rotation.y - _prev_left_yaw) / dt
+	var r_vel := (_right_upper_flap.rotation.y - _prev_right_yaw) / dt
+	var walk_vel := (position.x - _prev_world_x) / dt
 	_prev_left_yaw = _left_upper_flap.rotation.y
 	_prev_right_yaw = _right_upper_flap.rotation.y
 	_prev_world_x = position.x
 
-	var k_mid := clampf(delta * 8.5, 0.0, 1.0)
-	var k_hem := clampf(delta * 5.8, 0.0, 1.0)
-	var target_l_mid := clampf(-l_vel * 0.055, -0.34, 0.34)
-	var target_r_mid := clampf(-r_vel * 0.055, -0.34, 0.34)
-	_left_mid_lag = lerpf(_left_mid_lag, target_l_mid, k_mid)
-	_right_mid_lag = lerpf(_right_mid_lag, target_r_mid, k_mid)
-	_left_hem_lag = lerpf(_left_hem_lag, _left_mid_lag * 1.35, k_hem)
-	_right_hem_lag = lerpf(_right_hem_lag, _right_mid_lag * 1.35, k_hem)
+	var target_l_lag := clampf(l_vel * 0.085, -0.55, 0.55)
+	var target_r_lag := clampf(-r_vel * 0.085, -0.55, 0.55)
+	_left_cloth_lag_vel += ((target_l_lag - _left_cloth_lag) * 52.0 - _left_cloth_lag_vel * 8.2) * dt
+	_right_cloth_lag_vel += ((target_r_lag - _right_cloth_lag) * 52.0 - _right_cloth_lag_vel * 8.2) * dt
+	_left_cloth_lag = clampf(_left_cloth_lag + _left_cloth_lag_vel * dt, -0.60, 0.60)
+	_right_cloth_lag = clampf(_right_cloth_lag + _right_cloth_lag_vel * dt, -0.60, 0.60)
 
-	# Continuous soft multi-tier cloth drape wave (waist bends slightly, lower hem ripples smoothly without stair-stepping)
-	var open_flare := deg_to_rad(2.2) if _coat_open else deg_to_rad(1.2)
-	var walk_trail := clampf(absf(walk_vel) * 0.14, 0.0, 0.22)
-	var wave_mid := sin(_time * 2.1) * deg_to_rad(2.2 + _open_swing_energy * 8.5)
-	var wave_hem := sin(_time * 2.1 - 0.85) * deg_to_rad(4.0 + _open_swing_energy * 13.0)
+	var open_rad := deg_to_rad(OPEN_FLAP_DEG)
+	var open_frac_l := clampf(absf(_left_upper_flap.rotation.y) / open_rad, 0.0, 1.15)
+	var open_frac_r := clampf(absf(_right_upper_flap.rotation.y) / open_rad, 0.0, 1.15)
+	var walk_trail := clampf(absf(walk_vel) * 0.16, 0.0, 0.28)
 
-	_left_mid_flap.rotation = Vector3(open_flare * 0.45 + walk_trail * 0.45, _left_mid_lag + wave_mid, 0.0)
-	_left_hem_flap.rotation = Vector3(open_flare + walk_trail * 0.85, _left_hem_lag + wave_hem, 0.0)
-	_right_mid_flap.rotation = Vector3(open_flare * 0.45 + walk_trail * 0.45, _right_mid_lag - wave_mid, 0.0)
-	_right_hem_flap.rotation = Vector3(open_flare + walk_trail * 0.85, _right_hem_lag - wave_hem, 0.0)
+	# Update continuous 12x6 thin cloth meshes & all cloth-mounted attachments smoothly every frame!
+	_update_cloth_flap(_left_cloth, -1.0, open_frac_l, _left_cloth_lag, walk_trail)
+	_update_cloth_flap(_right_cloth, 1.0, open_frac_r, _right_cloth_lag, walk_trail)
+
+	# Two-link swaying cloth belt ties (even while walking or opening!)
+	var belt_swing := deg_to_rad(5.5 + _open_swing_energy * 16.0 + walk_trail * 38.0)
+	if _left_belt_node != null:
+		_left_belt_node.rotation.z = deg_to_rad(-8.0) + sin(_time * 2.5) * belt_swing
+		var l_bot: Node3D = _left_cloth.get("belt_lower", null)
+		if l_bot != null:
+			l_bot.rotation.z = sin(_time * 2.5 - 0.85) * belt_swing * 1.15
+	if _right_belt_node != null:
+		_right_belt_node.rotation.z = deg_to_rad(8.0) + sin(_time * 2.5 + 1.2) * belt_swing
+		var r_bot: Node3D = _right_cloth.get("belt_lower", null)
+		if r_bot != null:
+			r_bot.rotation.z = sin(_time * 2.5 + 0.35) * belt_swing * 1.15
 
 	if not _is_walking and _coat_open:
 		_body_pivot.position.y = sin(_time * 1.55) * 0.006
@@ -825,18 +1052,13 @@ func _process(delta: float) -> void:
 		_left_upper_flap.rotation.y = deg_to_rad(-OPEN_FLAP_DEG) - flap_breath
 		_right_upper_flap.rotation.y = deg_to_rad(OPEN_FLAP_DEG) + flap_breath
 
-		if _left_belt_node != null:
-			_left_belt_node.rotation.z = deg_to_rad(-10.0) + sin(_time * 2.5) * deg_to_rad(6.0 + _open_swing_energy * 16.0)
-		if _right_belt_node != null:
-			_right_belt_node.rotation.z = deg_to_rad(10.0) + sin(_time * 2.5 + 1.2) * deg_to_rad(6.0 + _open_swing_energy * 16.0)
-
 		if _head_pivot != null:
 			var look_yaw := 0.0
 			if _hovered_idx == 0:
 				look_yaw = deg_to_rad(-12.0)
 			elif _hovered_idx == 2:
 				look_yaw = deg_to_rad(12.0)
-			_head_pivot.rotation.y = lerpf(_head_pivot.rotation.y, look_yaw + sin(_time * 0.78) * 0.05, clampf(delta * 5.0, 0.0, 1.0))
+			_head_pivot.rotation.y = lerpf(_head_pivot.rotation.y, look_yaw + sin(_time * 0.78) * 0.05, clampf(dt * 5.0, 0.0, 1.0))
 			_head_pivot.rotation.x = deg_to_rad(8.0) + sin(_time * 1.3) * 0.025
 
 	if _coat_open:

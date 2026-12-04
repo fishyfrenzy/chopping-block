@@ -725,7 +725,7 @@ func _process(delta: float) -> void:
 		_flash_amount = maxf(_flash_amount - delta * 4.5, 0.0)
 		PSXMaterialHelper.set_flash(_all_materials, _flash_color, _flash_amount)
 	elif _ambient_glow_active and _highlighted_finger == "":
-		var amb_pulse := 0.09 + 0.09 * (0.5 + 0.5 * sin(_time * 3.4))
+		var amb_pulse := 0.11 + 0.11 * (0.5 + 0.5 * sin(_time * 2.8))
 		PSXMaterialHelper.set_flash(_all_materials, _ambient_glow_color, amb_pulse)
 
 	# Pulsing highlight glow on targeted finger (chop selection or soft ring-socket glow!)
