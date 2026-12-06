@@ -1,4 +1,4 @@
-[gd_scene load_steps=36 format=3]
+[gd_scene load_steps=37 format=3]
 
 [ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="Shader" path="res://shaders/psx_postprocess.gdshader" id="2_post"]
@@ -25,6 +25,7 @@
 [ext_resource type="PackedScene" path="res://scenes/trench_coat_merchant_rig.tscn" id="23_merchant_rig"]
 [ext_resource type="Script" path="res://scripts/mouse_rps_controller.gd" id="24_mouse_rps"]
 [ext_resource type="Script" path="res://scripts/finger_physics_grabber.gd" id="25_finger_grabber"]
+[ext_resource type="PackedScene" path="res://scenes/host_narrator_rig.tscn" id="26_host_rig"]
 
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_psx_post"]
 shader = ExtResource("2_post")
@@ -183,7 +184,7 @@ far = 18.0
 script = ExtResource("3_cam")
 
 [node name="OverheadLamp" type="Node3D" parent="PSXViewportContainer/SubViewport/World"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 1.36, -0.02)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0, 1.44, -0.02)
 script = ExtResource("4_lamp_script")
 
 [node name="LampModel" parent="PSXViewportContainer/SubViewport/World/OverheadLamp" instance=ExtResource("5_lamp_model")]
@@ -259,6 +260,9 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.04, 0.145, 0)
 
 [node name="OpponentRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("22_opponent_rig")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.6)
+
+[node name="HostNarratorRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("26_host_rig")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.23, 0.06, -0.78)
 
 [node name="TrenchCoatMerchantRig" parent="PSXViewportContainer/SubViewport/World" instance=ExtResource("23_merchant_rig")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.03, 0, -0.5)

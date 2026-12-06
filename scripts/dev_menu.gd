@@ -7,6 +7,7 @@ signal request_drop_jar_finger
 signal request_restore_fingers
 signal request_swap_opponent
 signal request_open_shop
+signal request_toggle_host
 
 var _subviewport_container: SubViewportContainer
 var _world_root: Node3D
@@ -19,6 +20,7 @@ var _audio: AudioManager
 var _toggle_btn: Button
 var _drawer: PanelContainer
 var _status_label: Label
+var _enemy_logic_label: Label
 var _notes_edit: TextEdit
 
 var _defaults: Dictionary = {}
@@ -62,6 +64,29 @@ func toggle_menu() -> void:
 		return
 	_drawer.visible = not _drawer.visible
 	_toggle_btn.text = "[F1] CLOSE" if _drawer.visible else "[F1] DEV"
+
+
+func update_enemy_logic_debug(profile: Dictionary, active_probs: Array[int], triggered: Array[String]) -> void:
+	if _enemy_logic_label == null:
+		return
+	if profile.is_empty():
+		_enemy_logic_label.text = "(No active opponent)"
+		return
+	var cname := String(profile.get("codename", "UNKNOWN"))
+	var kind := "SPECIAL (1-RULE)" if bool(profile.get("is_special", false)) else "MULTI-RULE"
+	var base: Array = profile.get("base_probs", [34, 33, 33])
+	var lines: PackedStringArray = PackedStringArray()
+	lines.append("%s  [%s]" % [cname, kind])
+	lines.append("Base: R%d%%  P%d%%  S%d%%" % [int(base[0]), int(base[1]), int(base[2])])
+	if active_probs.size() >= 3:
+		lines.append("Live: R%d%%  P%d%%  S%d%%" % [active_probs[0], active_probs[1], active_probs[2]])
+	var rules: Array = profile.get("rules", [])
+	for r in rules:
+		if r is Dictionary:
+			var rlbl := String(r.get("label", ""))
+			var mark := "* " if triggered.has(rlbl) else "- "
+			lines.append(mark + rlbl)
+	_enemy_logic_label.text = "\n".join(lines)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -278,7 +303,17 @@ func _build_ui() -> void:
 	_add_small_btn(test_grid, "Restore Fingers", func(): request_restore_fingers.emit())
 	_add_small_btn(test_grid, "Swap Opponent", func(): request_swap_opponent.emit())
 	_add_small_btn(test_grid, "Open Coat Shop", func(): request_open_shop.emit())
+	_add_small_btn(test_grid, "Toggle Host", func(): request_toggle_host.emit())
 	vbox.add_child(test_grid)
+
+	# --- 5b. ACTIVE ENEMY LOGIC INSPECTOR ---
+	_add_section_header(vbox, "ACTIVE ENEMY LOGIC")
+	_enemy_logic_label = Label.new()
+	_enemy_logic_label.text = "(Waiting for opponent...)"
+	_enemy_logic_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_enemy_logic_label.add_theme_font_size_override("font_size", 11)
+	_enemy_logic_label.add_theme_color_override("font_color", Color(0.88, 0.82, 0.68))
+	vbox.add_child(_enemy_logic_label)
 
 	# --- 6. FEEDBACK LOOP EXPORT ---
 	_add_section_header(vbox, "EXPORT FEEDBACK FOR NEXT BUILD")

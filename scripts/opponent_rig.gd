@@ -1,18 +1,19 @@
 class_name OpponentRig
 extends Node3D
 
-# Barely-visible shadowy body silhouette seated across the table (NO head — keeps visual
-# focus squarely on the hands while still conveying an ominous human presence that stands up
-# and walks into the dark between BO3 matches).
+# Barely-visible shadowy human silhouette seated across the table (pure faceless silhouette
+# head + torso — NO eyes, mouth, or facial features — so focus stays on the hands while
+# giving each opponent an eerie human presence).
 
 var _body_pivot: Node3D
+var _head_pivot: Node3D
 var _shadow_mats: Array[ShaderMaterial] = []
 var _variant_idx: int = 0
 var _time: float = 0.0
 var _is_walking: bool = false
 var _is_present: bool = true
 
-const SEATED_POS := Vector3(0.0, -0.02, -0.62)
+const SEATED_POS := Vector3(0.0, -0.02, -0.56)
 const STAND_Y_OFFSET := 0.16
 
 # Subtle width/posture variation between shadowy opponents (no visible faces or hats)
@@ -30,14 +31,16 @@ func _ready() -> void:
 	set_variant(0)
 
 
-func _make_shadow_mat(albedo: Color) -> ShaderMaterial:
+func _make_shadow_mat(albedo: Color, rim_str: float = 0.18) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
-	mat.shader = preload("res://shaders/psx_surface.gdshader")
+	mat.shader = preload("res://shaders/psx_shadow_fade.gdshader")
 	mat.set_shader_parameter("albedo_color", albedo)
-	mat.set_shader_parameter("use_texture", false)
-	mat.set_shader_parameter("roughness_value", 0.99)
-	mat.set_shader_parameter("metallic_value", 0.0)
-	mat.set_shader_parameter("jitter_strength", 0.0)
+	mat.set_shader_parameter("emission_color", Color(0.012, 0.009, 0.009))
+	mat.set_shader_parameter("emission_energy", 0.08)
+	mat.set_shader_parameter("fade_amount", 1.0)
+	mat.set_shader_parameter("rim_color", Color(0.36, 0.26, 0.18))
+	mat.set_shader_parameter("rim_strength", rim_str)
+	mat.set_shader_parameter("rim_power", 3.0)
 	return mat
 
 
@@ -45,47 +48,63 @@ func _build_shadow_body() -> void:
 	_body_pivot = Node3D.new()
 	add_child(_body_pivot)
 
-	# Ultra-dark matte silhouette so it reads purely as a barely-visible shadow behind the hands
-	var core_mat := _make_shadow_mat(Color(0.022, 0.020, 0.020, 1.0))
-	var shoulder_mat := _make_shadow_mat(Color(0.018, 0.016, 0.016, 1.0))
-	_shadow_mats = [core_mat, shoulder_mat]
+	# Cohesive faceless dark silhouette: pitch-dark core with soft warm lamp rim only along outer edges
+	var core_mat := _make_shadow_mat(Color(0.010, 0.009, 0.010, 1.0), 0.16)
+	var shoulder_mat := _make_shadow_mat(Color(0.009, 0.008, 0.009, 1.0), 0.22)
+	var head_mat := _make_shadow_mat(Color(0.008, 0.007, 0.009, 1.0), 0.28)
+	_shadow_mats = [core_mat, shoulder_mat, head_mat]
 
-	# Torso mass receding into darkness
+	# Single smooth hunched upper torso + shoulders capsule silhouette (no harsh cylinder/sphere rim seam!)
 	var torso := MeshInstance3D.new()
-	var tm := CylinderMesh.new()
-	tm.top_radius = 0.165
-	tm.bottom_radius = 0.195
-	tm.height = 0.44
-	tm.radial_segments = 10
+	var tm := CapsuleMesh.new()
+	tm.radius = 0.195
+	tm.height = 0.56
+	tm.radial_segments = 12
+	tm.rings = 6
 	torso.mesh = tm
-	torso.scale = Vector3(1.18, 1.0, 0.62)
+	torso.scale = Vector3(1.16, 0.96, 0.56)
 	torso.position = Vector3(0.0, 0.04, 0.0)
 	torso.material_override = core_mat
 	_body_pivot.add_child(torso)
 
-	# Softly rounded shadowy shoulders (stops cleanly at the collar — NO head!)
-	var shoulders := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.21
-	sm.height = 0.17
-	sm.radial_segments = 10
-	sm.rings = 6
-	shoulders.mesh = sm
-	shoulders.scale = Vector3(1.14, 0.85, 0.65)
-	shoulders.position = Vector3(0.0, 0.21, 0.0)
-	shoulders.material_override = shoulder_mat
-	_body_pivot.add_child(shoulders)
+	# Pure faceless silhouette neck + head (zero eyes, mouth, or facial detail)
+	_head_pivot = Node3D.new()
+	_head_pivot.position = Vector3(0.0, 0.265, 0.014)
+	_body_pivot.add_child(_head_pivot)
+
+	var neck := MeshInstance3D.new()
+	var nm := CylinderMesh.new()
+	nm.top_radius = 0.044
+	nm.bottom_radius = 0.058
+	nm.height = 0.070
+	nm.radial_segments = 10
+	neck.mesh = nm
+	neck.position = Vector3(0.0, 0.022, 0.0)
+	neck.material_override = shoulder_mat
+	_head_pivot.add_child(neck)
+
+	var head := MeshInstance3D.new()
+	var hdm := CapsuleMesh.new()
+	hdm.radius = 0.078
+	hdm.height = 0.205
+	hdm.radial_segments = 12
+	hdm.rings = 6
+	head.mesh = hdm
+	head.scale = Vector3(0.94, 1.0, 1.02)
+	head.position = Vector3(0.0, 0.122, 0.006)
+	head.material_override = head_mat
+	_head_pivot.add_child(head)
 
 	# Faint dark upper-arm shadows connecting the shadowy body toward where the hands rest
 	for sx in [-1.0, 1.0]:
 		var arm := MeshInstance3D.new()
-		var am := CylinderMesh.new()
-		am.top_radius = 0.048
-		am.bottom_radius = 0.042
-		am.height = 0.26
-		am.radial_segments = 7
+		var am := CapsuleMesh.new()
+		am.radius = 0.046
+		am.height = 0.28
+		am.radial_segments = 8
+		am.rings = 4
 		arm.mesh = am
-		arm.position = Vector3(sx * 0.19, 0.11, 0.08)
+		arm.position = Vector3(sx * 0.185, 0.105, 0.085)
 		arm.rotation = Vector3(deg_to_rad(52.0), sx * deg_to_rad(-12.0), sx * deg_to_rad(14.0))
 		arm.material_override = core_mat
 		_body_pivot.add_child(arm)
@@ -211,3 +230,7 @@ func _process(delta: float) -> void:
 	_time += delta
 	_body_pivot.position.y = sin(_time * 1.35) * 0.005
 	_body_pivot.rotation.z = sin(_time * 0.62) * 0.012
+	if _head_pivot != null:
+		_head_pivot.rotation.x = deg_to_rad(5.5) + sin(_time * 1.1 + 0.5) * deg_to_rad(1.8)
+		_head_pivot.rotation.y = sin(_time * 0.48) * deg_to_rad(3.2)
+		_head_pivot.rotation.z = cos(_time * 0.74) * deg_to_rad(1.4)

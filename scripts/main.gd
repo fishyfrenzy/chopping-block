@@ -56,6 +56,7 @@ const PROFILE_PATH := "user://chopping_block_profile.json"
 @onready var flap_board: FlapScoreboardRig = $PSXViewportContainer/SubViewport/World/FlapScoreboardRig
 @onready var smoke_callout: SmokeCalloutRig = $PSXViewportContainer/SubViewport/World/SmokeCalloutRig
 @onready var opponent_rig: OpponentRig = $PSXViewportContainer/SubViewport/World/OpponentRig
+@onready var host_rig: HostNarratorRig = $PSXViewportContainer/SubViewport/World/HostNarratorRig
 @onready var merchant_rig: TrenchCoatMerchantRig = $PSXViewportContainer/SubViewport/World/TrenchCoatMerchantRig
 @onready var jewelry_box: JewelryBoxRig = $PSXViewportContainer/SubViewport/World/JewelryBoxRig
 @onready var diegetic_odds: DiegeticOddsRig = $PSXViewportContainer/SubViewport/World/DiegeticOddsRig
@@ -134,10 +135,18 @@ var _ante_idle_timer: float = 0.0
 var _enemy_ante_busy: bool = false
 var _round_cleared_flag: bool = false
 
-# Lucky Ring & Per-Enemy Strategy Probabilities (Rock, Paper, Scissors summing to 100%)
+# Lucky Ring & Composable Enemy Logic State (Base % + Modular Logic Rules)
 var _lucky_ring_equipped: bool = false
+var _lucky_ring_reclaimed: bool = false
 var _enemy_probs: Array[int] = [34, 33, 33]
 var _enemy_probs_round: int = -1
+var _enemy_profile: Dictionary = {}
+var _match_throw_index: int = 0
+var _last_player_throw: int = -1
+var _prev_player_throw: int = -1
+var _last_enemy_throw: int = -1
+var _last_clash_outcome: int = -99
+var _host_tell_shown_for_round: int = -1
 
 # Buckshot-Style Guided Intro & Soft Backlight Focus Glow State
 var _intro_tutorial_active: bool = false
@@ -217,6 +226,7 @@ func _ready() -> void:
 	dev_menu.request_restore_fingers.connect(_dev_restore_all_fingers)
 	dev_menu.request_swap_opponent.connect(_dev_swap_opponent)
 	dev_menu.request_open_shop.connect(_dev_open_shop)
+	dev_menu.request_toggle_host.connect(_dev_toggle_host)
 
 	mouse_rps.hold_to_throw_mode = _load_rps_hold_setting()
 	main_menu.setup(audio, subviewport_container, camera_rig, mouse_rps)
@@ -486,6 +496,8 @@ func _is_mouse_over_jewelry_ring(window_pos: Vector2) -> bool:
 
 
 func _can_equip_ring_now() -> bool:
+	if _lucky_ring_reclaimed:
+		return false
 	if _phase == Phase.RING_PICK:
 		return jewelry_box.has_lucky_ring() and player_left_hand.is_finger_attached("Thumb")
 	if _phase == Phase.BETWEEN_ROUNDS:
@@ -751,6 +763,8 @@ func _enter_main_menu(instant: bool = false) -> void:
 		flap_board.visible = false
 	if opponent_rig != null:
 		opponent_rig.visible = false
+	if host_rig != null:
+		host_rig.snap_hidden()
 	if merchant_rig != null:
 		merchant_rig.visible = false
 	jewelry_box.visible = false
@@ -1091,6 +1105,7 @@ func _save_run_state() -> void:
 		"opponent_variant_idx": _opponent_variant_idx,
 		"jar_count": _jar_count,
 		"lucky_ring_equipped": _lucky_ring_equipped,
+		"lucky_ring_reclaimed": _lucky_ring_reclaimed,
 		"shop_items": jewelry_box.get_stored_item_ids(),
 		"enemy_probs": _enemy_probs,
 		"enemy_probs_round": _enemy_probs_round,
@@ -1132,10 +1147,11 @@ func _load_run_state() -> bool:
 	player_left_hand.apply_severed_fingers(data.get("player_left_severed", []))
 	enemy_left_hand.apply_severed_fingers(data.get("enemy_left_severed", []))
 
-	_lucky_ring_equipped = bool(data.get("lucky_ring_equipped", false)) and player_left_hand.is_finger_attached("Thumb")
+	_lucky_ring_reclaimed = bool(data.get("lucky_ring_reclaimed", _round_num > 1))
+	_lucky_ring_equipped = (not _lucky_ring_reclaimed) and bool(data.get("lucky_ring_equipped", false)) and player_left_hand.is_finger_attached("Thumb")
 	player_left_hand.equip_lucky_ring(_lucky_ring_equipped)
 	jewelry_box.clear_shop_items()
-	jewelry_box.set_ring_in_box(not _lucky_ring_equipped)
+	jewelry_box.set_ring_in_box((not _lucky_ring_equipped) and (not _lucky_ring_reclaimed))
 	jewelry_box.snap_lid(false)
 	var saved_items: Variant = data.get("shop_items", [])
 	if saved_items is Array:
@@ -1148,17 +1164,18 @@ func _load_run_state() -> bool:
 
 	if opponent_rig != null:
 		opponent_rig.snap_seated(_opponent_variant_idx)
+	if host_rig != null:
+		host_rig.snap_hidden()
 	if merchant_rig != null:
 		merchant_rig.visible = false
 
+	_roll_enemy_strategy(_round_num)
 	var saved_probs: Variant = data.get("enemy_probs", [])
 	if saved_probs is Array and (saved_probs as Array).size() == 3:
 		var sp := saved_probs as Array
-		_enemy_probs = [int(sp[0]), int(sp[1]), int(sp[2])]
+		_enemy_profile["base_probs"] = [int(sp[0]), int(sp[1]), int(sp[2])]
 		_enemy_probs_round = int(data.get("enemy_probs_round", _round_num))
-	else:
-		_roll_enemy_strategy(_round_num)
-	diegetic_odds.set_probabilities(_enemy_probs)
+		_refresh_live_enemy_odds()
 	diegetic_odds.set_active(_lucky_ring_equipped, false)
 	return true
 
@@ -1169,37 +1186,62 @@ func _clear_save_file() -> void:
 
 
 # ---------------------------------------------------------------------------
-# Run & Round Setup + New-Game Jewelry Box Ring Selection & Enemy Strategy
+# Run & Round Setup + Composable Enemy Logic Profiles & Dynamic Odds
 # ---------------------------------------------------------------------------
 
-func _roll_enemy_strategy(round_number: int) -> void:
-	# Each Dealer has a distinct, consistent Rock/Paper/Scissors probability strategy summing to 100%!
-	var skew_min := 46 if round_number <= 2 else 40
-	var skew_max := 60 if round_number <= 2 else 54
-	var primary := randi_range(skew_min, skew_max)
-	var rem := 100 - primary
-	var secondary := randi_range(int(round(rem * 0.45)), int(round(rem * 0.72)))
-	var tertiary := rem - secondary
-	if tertiary < 8:
-		var shift := 8 - tertiary
-		tertiary += shift
-		secondary -= shift
+func _reset_match_throw_history() -> void:
+	_match_throw_index = 0
+	_last_player_throw = -1
+	_prev_player_throw = -1
+	_last_enemy_throw = -1
+	_last_clash_outcome = -99
 
-	var vals: Array[int] = [primary, secondary, tertiary]
-	vals.shuffle()
-	_enemy_probs = [vals[0], vals[1], vals[2]]
-	_enemy_probs_round = round_number
+
+func _build_match_context() -> Dictionary:
+	var repeated := (_last_player_throw >= 0 and _last_player_throw == _prev_player_throw)
+	return EnemyLogic.make_context(
+		_match_throw_index,
+		_last_player_throw,
+		_last_enemy_throw,
+		_last_clash_outcome,
+		repeated,
+		_player_score,
+		_enemy_score,
+		_wins_needed,
+		enemy_left_hand.get_missing_count() if enemy_left_hand != null else 0
+	)
+
+
+func _refresh_live_enemy_odds() -> void:
+	if _enemy_profile.is_empty():
+		return
+	var eval := EnemyLogic.evaluate_probs(_enemy_profile, _build_match_context())
+	var probs: Array[int] = eval["probs"]
+	_enemy_probs = [probs[0], probs[1], probs[2]]
 	if diegetic_odds != null:
 		diegetic_odds.set_probabilities(_enemy_probs)
+	if dev_menu != null:
+		var trig: Array[String] = []
+		for t in eval.get("triggered_rules", []):
+			trig.append(String(t))
+		dev_menu.update_enemy_logic_debug(_enemy_profile, _enemy_probs, trig)
+
+
+func _roll_enemy_strategy(round_number: int) -> void:
+	var prev_id := String(_enemy_profile.get("id", ""))
+	_enemy_profile = EnemyLogic.build_profile_for_round(round_number, prev_id)
+	_enemy_probs_round = round_number
+	_reset_match_throw_history()
+	_refresh_live_enemy_odds()
 
 
 func _pick_enemy_throw() -> ThrowChoice:
-	var roll := randf() * 100.0
-	if roll < float(_enemy_probs[0]):
-		return ThrowChoice.ROCK
-	elif roll < float(_enemy_probs[0] + _enemy_probs[1]):
-		return ThrowChoice.PAPER
-	return ThrowChoice.SCISSORS
+	if _enemy_profile.is_empty():
+		_roll_enemy_strategy(_round_num)
+	var eval := EnemyLogic.pick_throw(_enemy_profile, _build_match_context())
+	var probs: Array[int] = eval["probs"]
+	_enemy_probs = [probs[0], probs[1], probs[2]]
+	return int(eval["choice"]) as ThrowChoice
 
 
 func _start_new_run(with_intro: bool = false) -> void:
@@ -1220,7 +1262,11 @@ func _start_new_run(with_intro: bool = false) -> void:
 	_enemy_ante_busy = false
 	_round_cleared_flag = false
 	_lucky_ring_equipped = false
+	_lucky_ring_reclaimed = false
 	_enemy_probs_round = -1
+	_enemy_profile = {}
+	_host_tell_shown_for_round = -1
+	_reset_match_throw_history()
 
 	if dialogue_box != null:
 		dialogue_box.hide_dialogue()
@@ -1247,6 +1293,8 @@ func _start_new_run(with_intro: bool = false) -> void:
 
 	if opponent_rig != null:
 		opponent_rig.snap_seated(_opponent_variant_idx)
+	if host_rig != null:
+		host_rig.snap_hidden()
 	if merchant_rig != null:
 		merchant_rig.visible = false
 
@@ -1269,11 +1317,23 @@ func _enter_ring_pick() -> void:
 		flap_board.set_score(0, 0, true)
 
 	if _intro_tutorial_active:
-		# Beat 1: Tilt softly toward the open Jewelry Box + warm gold backlight glow behind it
+		# Beat 1: Host briefly materializes in the dark behind the opponent to offer the Lucky Ring courtesy
 		_phase = Phase.RESOLVING
 		_update_ui()
 		_hide_callout()
+		if host_rig != null:
+			host_rig.fade_in(1, true, 1.05)
 		jewelry_box.open_lid(0.46)
+		camera_rig.set_focus_look(Vector3(5.0, -1.8, 0.0), -2.5)
+		await get_tree().create_timer(0.65).timeout
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		await dialogue_box.say_id("intro_ring_1", "ALLOW ME TO OFFER A SMALL COURTESY.")
+		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
+			return
+		# Tilt down onto the open Jewelry Box as the Host slips quietly back into the shadows
+		if host_rig != null:
+			host_rig.fade_out(1.0)
 		_set_tutorial_focus(
 			jewelry_box.global_position + Vector3(0.06, 0.11, -0.11),
 			Color(1.0, 0.78, 0.34),
@@ -1282,12 +1342,6 @@ func _enter_ring_pick() -> void:
 			-10.0,
 			0.36
 		)
-		await get_tree().create_timer(0.55).timeout
-		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
-			return
-		await dialogue_box.say_id("intro_ring_1", "ALLOW ME TO OFFER A SMALL COURTESY.")
-		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
-			return
 		await dialogue_box.say_id("intro_ring_2", "PUT IT ON. SEE IF THE NUMBERS SAVE YOU.")
 		if not _intro_tutorial_active or _phase == Phase.MAIN_MENU:
 			return
@@ -1556,6 +1610,35 @@ func _setup_round(round_number: int) -> void:
 		_update_ui()
 		dialogue_box.show_persistent_id("intro_ante_prompt", "MATCH MY ANTE. JUST ONE.")
 		return
+
+	# Occasional Host tell delivery (guaranteed on Match 2 to introduce NPC habits, rare on later matches!)
+	var tell_lines: Array = _enemy_profile.get("host_tell_lines", [])
+	if bool(_enemy_profile.get("show_host_tell", false)) and not tell_lines.is_empty() and _host_tell_shown_for_round != _round_num:
+		_host_tell_shown_for_round = _round_num
+		_phase = Phase.RESOLVING
+		_save_run_state()
+		_update_ui()
+		_hide_callout()
+		var shoulder_side := 1 if (_round_num % 2 == 0) else -1
+		if host_rig != null:
+			host_rig.fade_in(shoulder_side, true, 1.0)
+		camera_rig.set_focus_look(Vector3(5.8, -1.8 * float(shoulder_side), 0.0), -3.0)
+		await get_tree().create_timer(0.75).timeout
+		if _phase == Phase.MAIN_MENU:
+			return
+		for line_var in tell_lines:
+			var line_txt := String(line_var)
+			if line_txt != "":
+				await dialogue_box.say_and_wait(line_txt, 34.0)
+				if _phase == Phase.MAIN_MENU:
+					return
+		dialogue_box.hide_dialogue()
+		if host_rig != null:
+			host_rig.fade_out(1.15)
+		camera_rig.reset_focus()
+		await get_tree().create_timer(0.32).timeout
+		if _phase == Phase.MAIN_MENU:
+			return
 
 	_phase = Phase.ANTE
 	_save_run_state()
@@ -2075,6 +2158,14 @@ func _on_mouse_rps_slammed(choice_index: int, slam_intensity: float) -> void:
 		if smoke_callout != null:
 			smoke_callout.show_outcome("TIE", Color(0.86, 0.84, 0.80, 1.0))
 
+	# Record match history & immediately refresh live enemy probabilities for the next throw!
+	_prev_player_throw = _last_player_throw
+	_last_player_throw = int(player_choice)
+	_last_enemy_throw = int(enemy_choice)
+	_last_clash_outcome = outcome
+	_match_throw_index += 1
+	_refresh_live_enemy_odds()
+
 	_update_ui()
 	await get_tree().create_timer(0.85).timeout
 	if outcome == 0:
@@ -2498,6 +2589,8 @@ func _resolve_match_win() -> void:
 	_bo3_in_cycle = mini(_bo3_in_cycle + 1, 3)
 	_update_ui()
 
+	if _round_num == 1 and not _lucky_ring_reclaimed:
+		await _reclaim_lucky_ring_after_round_one()
 	_enter_between_rounds()
 
 
@@ -2524,7 +2617,49 @@ func _resolve_match_loss() -> void:
 	if player_left_hand.get_attached_count() + _jar_count <= 0:
 		_enter_game_over()
 	else:
+		if _round_num == 1 and not _lucky_ring_reclaimed:
+			await _reclaim_lucky_ring_after_round_one()
 		_enter_between_rounds()
+
+
+func _reclaim_lucky_ring_after_round_one() -> void:
+	if _lucky_ring_reclaimed:
+		return
+	_phase = Phase.RESOLVING
+	_update_ui()
+	_hide_callout()
+
+	# Lift Left Hand into view while the Butcher Host fades in over the opponent's shoulder
+	player_left_hand.move_to_world_transform(Vector3(-0.10, 0.06, 0.24), Vector3(0.0, -0.12, 0.0))
+	player_left_hand.set_pose(HandController.Pose.INSPECT)
+	camera_rig.set_focus_look(Vector3(5.5, -1.8, 0.0), -2.5)
+	if host_rig != null:
+		host_rig.fade_in(1, true, 1.0)
+	await get_tree().create_timer(0.45).timeout
+
+	if dialogue_box != null:
+		await dialogue_box.say_id("ring_reclaim_1", "A COURTESY... NOT A KEEPSAKE.")
+
+	# Reclaim the Lucky Ring: strip it off the player's finger, shut the box, flicker off odds
+	_lucky_ring_equipped = false
+	_lucky_ring_reclaimed = true
+	player_left_hand.equip_lucky_ring(false)
+	jewelry_box.set_ring_in_box(false)
+	jewelry_box.close_lid(0.28)
+	diegetic_odds.set_active(false, true)
+	audio.play_peg_click()
+	_pulse_impact_light(Color(1.0, 0.80, 0.36), 1.45)
+	camera_rig.add_trauma(0.18)
+	_save_run_state()
+	await get_tree().create_timer(0.32).timeout
+
+	if dialogue_box != null:
+		await dialogue_box.say_id("ring_reclaim_2", "FROM HERE ON, READ THEIR HANDS.")
+		dialogue_box.hide_dialogue()
+
+	if host_rig != null:
+		host_rig.fade_out(1.2)
+	await get_tree().create_timer(0.25).timeout
 
 
 func _enter_between_rounds() -> void:
@@ -2689,6 +2824,13 @@ func _transition_to_next_opponent() -> void:
 	_phase = Phase.RESOLVING
 	_update_ui()
 	_hide_callout()
+	if host_rig != null:
+		host_rig.fade_out(2.0)
+	if _round_num == 1 and not _lucky_ring_reclaimed:
+		_lucky_ring_reclaimed = true
+		_lucky_ring_equipped = false
+		player_left_hand.equip_lucky_ring(false)
+		jewelry_box.set_ring_in_box(false)
 	jewelry_box.close_lid(0.24)
 	diegetic_odds.set_active(false, false)
 	player_left_hand.return_to_home()
@@ -2724,6 +2866,8 @@ func _enter_trench_coat_shop() -> void:
 	_shop_buying = false
 	_update_ui()
 	_hide_callout()
+	if host_rig != null:
+		host_rig.fade_out(2.2)
 	jewelry_box.close_lid(0.24)
 	diegetic_odds.set_active(false, false)
 	player_left_hand.return_to_home()
@@ -2857,6 +3001,8 @@ func _enter_game_over() -> void:
 	_phase = Phase.GAME_OVER
 	_has_active_run = false
 	_clear_save_file()
+	if host_rig != null:
+		host_rig.fade_out(1.6)
 	diegetic_odds.set_active(false, false)
 	player_left_hand.set_pose(HandController.Pose.INSPECT)
 	enemy_right_hand.set_pose(HandController.Pose.IDLE)
@@ -3035,3 +3181,13 @@ func _dev_open_shop() -> void:
 		finger_jar.drop_finger(0.0)
 	_bo3_in_cycle = 3
 	await _enter_trench_coat_shop()
+
+
+func _dev_toggle_host() -> void:
+	if host_rig == null:
+		return
+	if host_rig.is_present():
+		host_rig.fade_out(1.4)
+	else:
+		host_rig.fade_in(1, true, 1.2)
+

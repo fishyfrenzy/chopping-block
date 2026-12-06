@@ -9,3 +9,5 @@ intro_ante_2,Beat 3 — Hand vs Jar,wait,34,"YOUR TURN. THE GLASS IS EMPTY... YO
 intro_ante_prompt,Beat 3 — Prompt,persistent,42,"MATCH MY ANTE. JUST ONE.",Stays up until player starts Ante
 intro_bo3_1,Beat 4 — Matched Pot,wait,34,"A FINGER FOR A FINGER...",Player matches the Dealer's finger in the Pot Tray
 intro_bo3_2,Beat 4 — Final Cue,wait,34,"WINNER TAKES ALL.",Right before live BO3 starts
+ring_reclaim_1,Post-Match 1 — Host Reclaim,wait,34,"A COURTESY... NOT A KEEPSAKE.",Host fades in to take the Lucky Ring back after Round 1
+ring_reclaim_2,Post-Match 1 — Host Reclaim,wait,34,"FROM HERE ON, READ THEIR HANDS.",Host dissolves back into darkness
